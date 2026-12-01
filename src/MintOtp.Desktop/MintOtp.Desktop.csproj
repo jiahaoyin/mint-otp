@@ -6,7 +6,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>Mint</AssemblyName>
     <RootNamespace>MintOtp.Desktop</RootNamespace>
-    <Version>1.4.2</Version>
+    <Version>1.4.3</Version>
+    <ApplicationIcon Condition="$([MSBuild]::IsOSPlatform('Windows'))">Assets\Mint.ico</ApplicationIcon>
     <Product>Mint 验证码助手</Product>
     <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
     <ApplicationManifest Condition="$([MSBuild]::IsOSPlatform('Windows'))">..\MintOtp\app.manifest</ApplicationManifest>

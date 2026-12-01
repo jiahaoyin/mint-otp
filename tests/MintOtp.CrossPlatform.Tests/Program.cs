@@ -49,12 +49,26 @@ Dispatcher.UIThread.Post(async () =>
         Check(window.DisplayedFields.Count == 6, "Restore retains plaintext fields");
         settings.CompactMode = true; window.ApplyCompact(true);
         await Capture(window, "mac-layout-mini.png");
-        Check(window.Width == 304 && window.Height == 136, "Mini geometry");
+        Check(window.Width == 304 && window.Height == 156, "Mini geometry");
         Check(window.FindControl<TextBlock>("MiniSecret")!.Text == "JBSW … 3PXP", "Mini key head and tail");
         Check(window.FindControl<Grid>("MiniPanel")!.IsVisible && !window.FindControl<ScrollViewer>("MainScroll")!.IsVisible, "Mini excludes full view");
+        var miniCodeButton = window.FindControl<Button>("MiniCodeButton")!;
+        var miniPasswordButton = window.FindControl<Button>("MiniPasswordButton")!;
+        var miniPasswordValue = window.FindControl<TextBlock>("MiniPasswordValue")!;
+        Check(miniPasswordButton.IsEnabled && miniPasswordValue.Text == password, "Mini displays the current password with its own copy target");
+        Check(miniCodeButton.Bounds.Left == miniPasswordButton.Bounds.Left &&
+            miniCodeButton.Bounds.Right == miniPasswordButton.Bounds.Right &&
+            miniCodeButton.Bounds.Bottom <= miniPasswordButton.Bounds.Top, "Mini copy targets align without overlap");
+        miniPasswordButton.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        await Task.Delay(50);
+        Check(await clipboard.TryGetTextAsync() == password, "Mini password click copies the exact password");
+        miniCodeButton.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        await Task.Delay(50);
+        Check((await clipboard.TryGetTextAsync()) is { Length: 6 } copiedCode && copiedCode.All(char.IsAsciiDigit), "Mini code click copies six unspaced digits");
         Check(window.ParseText("otpauth://totp/demo?secret=JBSWY3DPEHPK3PXP&digits=8"), "URI imported");
         window.UpdateCode(DateTimeOffset.FromUnixTimeSeconds(1234567890));
         Check(window.DisplayedCode.Replace(" ", "").Length == 8, "Eight digit code");
+        Check(miniPasswordValue.Text is { Length: >= 9 and <= 16 } newPassword && newPassword != password, "Bare 2FA automatically refreshes mini password");
         await Capture(window, "mac-layout-mini-eight.png");
         Check(!window.ParseText("user-password-invalid", automatic: true) && window.DisplayedFields.Any(f => f.Value == "JBSWY3DPEHPK3PXP"), "Invalid automatic input keeps key");
         window.ClearSession();

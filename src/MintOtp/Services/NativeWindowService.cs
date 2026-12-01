@@ -1,6 +1,5 @@
 using System;
 using System.Drawing;
-using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
@@ -73,36 +72,14 @@ public sealed class NativeWindowService : IDisposable
         _tray.DoubleClick += (_, _) => _window.Dispatcher.Invoke(_showWindow);
     }
 
-    public static Icon CreateAppIcon()
+    private static Icon CreateAppIcon()
     {
-        using var bitmap = new Bitmap(64, 64);
-        using (var graphics = Graphics.FromImage(bitmap))
-        {
-            graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            graphics.Clear(Color.Transparent);
-            using var background = new SolidBrush(Color.FromArgb(25, 35, 33));
-            using var mint = new SolidBrush(Color.FromArgb(153, 241, 205));
-            graphics.FillEllipse(background, 2, 2, 60, 60);
-            using var stroke = new Pen(mint, 7)
-            {
-                StartCap = LineCap.Round,
-                EndCap = LineCap.Round,
-                LineJoin = LineJoin.Round
-            };
-            graphics.DrawLines(stroke, new[]
-            {
-                new System.Drawing.Point(18, 43), new System.Drawing.Point(18, 23),
-                new System.Drawing.Point(32, 36), new System.Drawing.Point(46, 23),
-                new System.Drawing.Point(46, 43)
-            });
-        }
-        var nativeIcon = bitmap.GetHicon();
-        try
-        {
-            using var borrowedIcon = Icon.FromHandle(nativeIcon);
-            return (Icon)borrowedIcon.Clone();
-        }
-        finally { DestroyIcon(nativeIcon); }
+        var resource = System.Windows.Application.GetResourceStream(
+            new Uri("pack://application:,,,/MintOtp;component/Assets/Mint.ico"))
+            ?? throw new InvalidOperationException("Mint icon resource is missing.");
+        using var stream = resource.Stream;
+        using var icon = new Icon(stream, Forms.SystemInformation.SmallIconSize);
+        return (Icon)icon.Clone();
     }
 
     private nint WindowProc(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
@@ -151,7 +128,4 @@ public sealed class NativeWindowService : IDisposable
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool UnregisterHotKey(nint hwnd, int id);
-    [DllImport("user32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool DestroyIcon(nint icon);
 }

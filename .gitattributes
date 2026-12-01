@@ -20,3 +20,4 @@ go.sum text eol=lf
 
 *.png binary
 *.icns binary
+*.ico binary

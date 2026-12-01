@@ -7,7 +7,6 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using MintOtp.Core;
 using MintOtp.Services;
@@ -37,11 +36,6 @@ public partial class MainWindow : Window
     public MainWindow(AppSettings settings)
     {
         InitializeComponent();
-        using (var icon = NativeWindowService.CreateAppIcon())
-        {
-            Icon = Imaging.CreateBitmapSourceFromHIcon(icon.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
-            Icon.Freeze();
-        }
         _settings = settings;
         _clock = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
         _clock.Tick += (_, _) => UpdateCode();
@@ -84,11 +78,10 @@ public partial class MainWindow : Window
             if (!automatic) SetStatus(result.Error ?? "未识别到内容，请粘贴 2FA 密钥或账号串。", true);
             return;
         }
-        // A copied account without usable 2FA must not evict the currently useful code.
         var preferred = result.Accounts.FirstOrDefault(a => a.Otp is not null);
-        preferred ??= result.Accounts.FirstOrDefault(RandomPasswordGenerator.HasEmailAndPassword);
+        preferred ??= result.Accounts.FirstOrDefault(a => a.HasEmailAndPassword);
         if (automatic && preferred is null) return;
-        _accounts = result.Accounts.Select(a => RandomPasswordGenerator.OnRecognition(a, _settings.GeneratePasswordForEvery2FA)).ToArray();
+        _accounts = result.Accounts.Select(RandomPasswordGenerator.OnRecognition).ToArray();
         int selectedIndex = preferred is null ? 0 : result.Accounts.ToList().IndexOf(preferred);
         BatchTab.Content = $"账号 · {_accounts.Count}";
         SelectAccount(_accounts[selectedIndex]);
@@ -261,7 +254,6 @@ public partial class MainWindow : Window
         SettingAutoCopy.IsChecked = _settings.AutoCopy;
         SettingClear.IsChecked = _settings.ClearClipboardAfter30Seconds;
         SettingTray.IsChecked = _settings.CloseToTray;
-        SettingPasswordEvery2FA.IsChecked = _settings.GeneratePasswordForEvery2FA;
     }
     private void SaveSettings()
     {
@@ -294,8 +286,8 @@ public partial class MainWindow : Window
         {
             _expandedHeight = Height;
             _expandedWidth = Width;
-            MinWidth = 280; MinHeight = 124;
-            Width = 304; Height = 136;
+            MinWidth = 280; MinHeight = 156;
+            Width = 304; Height = 156;
             ResizeMode = ResizeMode.NoResize;
         }
         else
@@ -367,7 +359,6 @@ public partial class MainWindow : Window
         _settings.AutoCopy = SettingAutoCopy.IsChecked == true;
         _settings.ClearClipboardAfter30Seconds = SettingClear.IsChecked == true;
         _settings.CloseToTray = SettingTray.IsChecked == true;
-        _settings.GeneratePasswordForEvery2FA = SettingPasswordEvery2FA.IsChecked == true;
         Topmost = _settings.AlwaysOnTop; UpdatePin(); UpdateMonitorState(); SaveSettings(); SetStatus("偏好已更新");
     }
     private void Monitor_Click(object sender, RoutedEventArgs e) { _settings.MonitorClipboard = !_settings.MonitorClipboard; UpdateMonitorState(); SyncSettings(); SaveSettings(); ResetStatus(); }
@@ -381,9 +372,8 @@ public partial class MainWindow : Window
     private void UpdateRandomPassword()
     {
         string? password = _current?.GeneratedPassword ?? (_current is null ? _standalonePassword : null);
-        RandomPasswordValue.Text = password ?? "—";
-        RandomPasswordValue.FontSize = 19;
-        RandomPasswordDisplayButton.IsEnabled = password is not null;
+        RandomPasswordValue.Text = MiniPasswordValue.Text = password ?? "—";
+        RandomPasswordDisplayButton.IsEnabled = MiniPasswordButton.IsEnabled = password is not null;
     }
     private void RegeneratePassword_Click(object sender, RoutedEventArgs e)
     {

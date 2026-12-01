@@ -1,10 +1,10 @@
 # Mint for macOS · Apple Silicon
 
-打包输出：`dist/macOS/Mint-1.4.2-AppleSilicon.dmg`。最低 macOS 11，面向 Apple M 系列芯片。DMG 内含 `Mint.app` 与 `/Applications` 拖放安装链接，自带 .NET 运行环境。安装包不提交到源码仓库，使用下方脚本生成。
+打包输出为 `dist/macOS/Mint-1.4.3-AppleSilicon.dmg`。最低 macOS 11，面向 Apple M 系列芯片。DMG 内含 `Mint.app` 与 `/Applications` 拖放安装链接，自带 .NET 运行环境。
 
-1.4.2 同步精简界面，随机密码居中展示。验证码、随机密码、邮箱、原密码和密钥都直接点击字符复制，移除额外复制按钮。只把有效 2FA 密钥生成的动态数字作为验证码，普通六位 / 八位数字不触发识别。
+1.4.3 使用卡通锁图标。mini 窗口将验证码和随机密码居中排列，两行都能点击复制。
 
-默认识别到邮箱和密码时生成 9～16 位随机密码，每条包含数字、大小写字母及常用英文符号，剔除相似字符。原密码保留；右侧刷新图标可换一组。设置中可开启每次识别 2FA 都生成密码。
+识别有效 2FA 时自动生成 9～16 位随机密码，包含数字、大小写字母和常用英文符号，并剔除相似字符。主面板的刷新图标可以手动换一组。
 
 本次在 Windows 上交叉编译，生成真正的 UDZO/HFS+ 磁盘映像，并为 app 及原生库添加 ad-hoc 签名。没有使用 Apple Developer ID，也未向 Apple 公证。Gatekeeper 可能提示无法验证开发者；这与 App Store / 已公证发行版不同。
 
@@ -18,7 +18,7 @@ macOS 适配点只有剪贴板版本检查、全局快捷键、Dock / 菜单栏�
 
 1. 打开 DMG，把 Mint 拖入 Applications。
 2. 从应用程序启动 Mint。复制 Base32 密钥、otpauth 链接或横线分隔的账号串。
-3. 主面板显示验证码、居中的随机密码和全部明文字段；直接点击对应字符即可复制。标题栏切换 mini，mini 点击数字复制。
+3. 主面板和 mini 窗口都可以直接点击验证码或随机密码复制。用标题栏按钮切换窗口模式。
 
 全局热键：`Control + Option + Space` 显隐窗口，`Control + Option + C` 复制验证码。`Command + Enter` 解析输入框。热键占用会在设置页提示；菜单栏按钮仍可用。默认关闭后留在菜单栏，点击 Dock 图标可恢复；彻底退出使用 `Command + Q` 或菜单。
 

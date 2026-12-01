@@ -60,7 +60,7 @@ internal static class Program
                     "Each field copies by clicking its text");
                 string firstPassword = Find<TextBlock>(window, "RandomPasswordValue").Text;
                 Check(firstPassword.Length is >= 9 and <= 16 && firstPassword.All(RandomPasswordGenerator.Alphabet.Contains) &&
-                    firstPassword.Any(RandomPasswordGenerator.Symbols.Contains), "Email/password automatically generates 9-16 characters including symbols");
+                    firstPassword.Any(RandomPasswordGenerator.Symbols.Contains), "2FA recognition generates 9-16 characters including symbols");
                 Check(Find<Button>(window, "RandomPasswordDisplayButton").IsEnabled &&
                     Find<Button>(window, "RandomPasswordDisplayButton").Content == Find<TextBlock>(window, "RandomPasswordValue"),
                     "Random password characters independently copyable");
@@ -94,20 +94,16 @@ internal static class Program
                 Capture(window, "mixed-fields.png");
                 Invoke(window, "ParseInput", Secret, false);
                 Check(VisibleFields(window).Count == 1 && VisibleFields(window)[0].Value == Secret, "Standalone key replaces all stale rows");
-                Check(!Find<Button>(window, "RandomPasswordDisplayButton").IsEnabled, "Bare key does not generate password by default");
-                settings.GeneratePasswordForEvery2FA = true;
-                Invoke(window, "ParseInput", Secret, false);
-                Check(Find<TextBlock>(window, "RandomPasswordValue").Text.Length is >= 9 and <= 16, "Every-2FA option generates for bare key");
+                Check(Find<Button>(window, "RandomPasswordDisplayButton").IsEnabled &&
+                    Find<TextBlock>(window, "RandomPasswordValue").Text.Length is >= 9 and <= 16, "Bare key automatically generates password");
                 string barePassword = Find<TextBlock>(window, "RandomPasswordValue").Text;
                 Invoke(window, "ParseInput", Secret, false);
                 Check(Find<TextBlock>(window, "RandomPasswordValue").Text != barePassword, "New recognition regenerates password");
                 Invoke(window, "RegeneratePassword_Click", window, new RoutedEventArgs());
                 Check(Find<TextBlock>(window, "RandomPasswordValue").Text.Length is >= 9 and <= 16, "Manual regenerate works");
-                settings.GeneratePasswordForEvery2FA = false;
                 Invoke(window, "ParseInput", "hello@example.com-Pass!2026", true);
-                Check(Find<TextBlock>(window, "RandomPasswordValue").Text.Length is >= 9 and <= 16 &&
-                    !Find<Button>(window, "CodeDisplayButton").IsEnabled, "Email/password without 2FA generates password but no code");
-                Capture(window, "password-without-2fa.png");
+                Check(!Find<Button>(window, "RandomPasswordDisplayButton").IsEnabled &&
+                    !Find<Button>(window, "CodeDisplayButton").IsEnabled, "Email/password without 2FA generates neither password nor code");
                 Invoke(window, "ParseInput", $"a@example.com-first-{Secret}\nb@example.com-second-{Secret}", false);
                 string batchPassword = Find<TextBlock>(window, "RandomPasswordValue").Text;
                 var batchButtons = Find<StackPanel>(window, "AccountList").Children.OfType<Button>().ToArray();
@@ -148,10 +144,21 @@ internal static class Program
                     settings.CompactMode = true;
                     Invoke(window, "ApplyCompact", true);
                     await Settle();
-                    Check(window.Width == 304 && window.Height == 136, "Mini is 304 by 136 DIP");
+                    Check(window.Width == 304 && window.Height == 156, "Mini fits both values");
                     Check(Find<TextBlock>(window, "MiniSecretLabel").Text == "JBSW … 3PXP", "Mini shows secret head and tail");
                     Check(Find<Grid>(window, "MiniPanel").IsVisible && !Find<ScrollViewer>(window, "MainScroll").IsVisible, "Mini excludes full panel");
                     Check(Find<Button>(window, "MiniCopyButton").IsEnabled, "Mini copy is enabled");
+                    Check(Find<Button>(window, "MiniPasswordButton").IsEnabled &&
+                        Find<TextBlock>(window, "MiniPasswordValue").Text == heldPassword, "Mini shows the same copyable password");
+                    var miniPanel = Find<Grid>(window, "MiniPanel");
+                    var miniCode = Find<Button>(window, "MiniCopyButton");
+                    var miniPassword = Find<Button>(window, "MiniPasswordButton");
+                    Rect codeBounds = miniCode.TransformToAncestor(miniPanel).TransformBounds(new Rect(miniCode.RenderSize));
+                    Rect passwordRowBounds = miniPassword.TransformToAncestor(miniPanel).TransformBounds(new Rect(miniPassword.RenderSize));
+                    Check(Math.Abs(codeBounds.Left - passwordRowBounds.Left) <= 1 &&
+                        Math.Abs(codeBounds.Right - passwordRowBounds.Right) <= 1 &&
+                        codeBounds.Bottom <= passwordRowBounds.Top, "Mini copy targets align and do not overlap");
+                    AssertInside(Find<TextBlock>(window, "MiniPasswordValue"), miniPanel);
                     Capture(window, "mini-six-digits.png");
                     window.Close();
                     await ActivateFromChild(channel);
@@ -160,6 +167,7 @@ internal static class Program
                     Invoke(window, "ParseInput", $"otpauth://totp/demo?secret={Secret}&digits=8", false);
                     await Settle();
                     Check(Find<TextBlock>(window, "MiniCodeDisplay").Text.Replace(" ", "").Length == 8, "Eight digit mini code");
+                    Check(Find<TextBlock>(window, "MiniPasswordValue").Text != heldPassword, "New mini recognition refreshes password");
                     AssertInside(Find<TextBlock>(window, "MiniCodeDisplay"), Find<Grid>(window, "MiniPanel"));
                     Capture(window, "mini-eight-digits.png");
 
@@ -169,6 +177,8 @@ internal static class Program
                     Check(!Find<Button>(window, "MiniCopyButton").IsEnabled && Find<TextBlock>(window, "MiniSecretLabel").Text == "等待 2FA 密钥", "Clear resets mini");
                     Check(Find<StackPanel>(window, "FieldsList").Children.Count == 0, "Clear removes all plaintext rows");
                     Check(!Find<Button>(window, "RandomPasswordDisplayButton").IsEnabled, "Clear also removes generated password");
+                    Check(!Find<Button>(window, "MiniPasswordButton").IsEnabled &&
+                        Find<TextBlock>(window, "MiniPasswordValue").Text == "—", "Mini removes the old password on clear");
                     Capture(window, "mini-empty.png");
                     settings.CompactMode = false;
                     Invoke(window, "ApplyCompact", false);

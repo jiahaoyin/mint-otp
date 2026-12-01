@@ -33,15 +33,6 @@ public static class RandomPasswordGenerator
         return false;
     }
 
-    public static bool HasEmailAndPassword(ParsedAccount account) =>
-        account.Password.Length > 0 && account.Fields.Any(f =>
-            f.Label == "邮箱" || f.Label.StartsWith("邮箱 ", StringComparison.Ordinal) ||
-            f.Label == "账号 / 邮箱" && f.Value.Contains('@'));
-
-    public static ParsedAccount OnRecognition(ParsedAccount account, bool every2FA) =>
-        account with
-        {
-            GeneratedPassword = HasEmailAndPassword(account) || every2FA && account.Otp is not null
-                ? Generate() : null
-        };
+    public static ParsedAccount OnRecognition(ParsedAccount account) =>
+        account with { GeneratedPassword = account.Otp is null ? null : Generate() };
 }

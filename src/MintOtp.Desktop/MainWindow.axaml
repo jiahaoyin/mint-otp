@@ -3,7 +3,7 @@
  <Border BorderBrush="#34433F" BorderThickness="1" CornerRadius="12" Background="#101417" ClipToBounds="True">
   <Grid RowDefinitions="52,*,28">
    <Grid x:Name="StandardHeader" Grid.Row="0" ColumnDefinitions="40,*,Auto" Margin="22,0,12,0" Background="Transparent" PointerPressed="Header_PointerPressed">
-    <Border Width="32" Height="32" CornerRadius="10" Background="#9DF4CF" HorizontalAlignment="Left" VerticalAlignment="Center"><TextBlock Text="m" FontSize="27" FontWeight="Bold" Foreground="#102D23" HorizontalAlignment="Center" Margin="0,-4,0,0" /></Border>
+    <Image Source="avares://Mint/Assets/Mint.png" Width="34" Height="34" HorizontalAlignment="Left" VerticalAlignment="Center" RenderOptions.BitmapInterpolationMode="HighQuality" />
     <TextBlock Grid.Column="1" VerticalAlignment="Center" Text="MINT" FontSize="16" FontWeight="Bold" />
     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Spacing="2">
      <Button Classes="icon" Content="↙" Click="Compact_Click" ToolTip.Tip="切换迷你窗口" />
@@ -45,8 +45,6 @@
     <ToggleSwitch x:Name="SettingAutoShow" Content="识别后显示窗口" ToolTip.Tip="不抢占其他窗口焦点" />
     <ToggleSwitch x:Name="SettingAutoCopy" Content="识别后复制验证码" />
     <ToggleSwitch x:Name="SettingCloseToTray" Content="关闭到菜单栏" />
-    <ToggleSwitch x:Name="SettingPasswordEvery2FA" Content="每次识别 2FA 都生成密码" />
-    <TextBlock Text="默认遇到邮箱和密码时生成。" Classes="muted" />
     <ToggleSwitch x:Name="SettingClear" Content="30 秒后清理复制内容" ToolTip.Tip="仅清理本工具写入且未被替换的内容" />
     <Border Height="1" Background="#303B41" Margin="0,8" />
     <TextBlock Text="快捷键" FontWeight="SemiBold" Margin="0,8" />
@@ -54,13 +52,28 @@
     <TextBlock Text="⌃⌥C            复制当前验证码" Classes="muted" />
     <TextBlock Text="⌘Enter       解析输入框（Windows 用 Ctrl）" Classes="muted" />
     <TextBlock x:Name="HotkeyStatus" Foreground="#F5C985" FontSize="11" TextWrapping="Wrap" />
-    <TextBlock Text="MINT / 1.4.2" Classes="muted" Margin="0,24,0,4" />
+    <TextBlock Text="MINT / 1.4.3" Classes="muted" Margin="0,24,0,4" />
     <Button Content="退出应用" Click="Exit_Click" HorizontalAlignment="Left" Foreground="#F5C985" Margin="0,12" />
    </StackPanel></ScrollViewer></Border>
-   <Grid x:Name="MiniPanel" Grid.RowSpan="3" IsVisible="False" RowDefinitions="28,*,13" Margin="14,9,10,11">
-    <Grid ColumnDefinitions="*,Auto" Background="Transparent" PointerPressed="Header_PointerPressed"><TextBlock x:Name="MiniSecret" Text="等待 2FA 密钥" FontFamily="Menlo, Consolas, monospace" FontSize="12" Classes="accent" VerticalAlignment="Center" /><StackPanel Grid.Column="1" Orientation="Horizontal"><Button x:Name="MiniPin" Classes="icon" Width="25" Content="♧" Click="Pin_Click" ToolTip.Tip="置顶" /><Button Classes="icon" Width="25" Content="↗" Click="Compact_Click" ToolTip.Tip="展开完整面板" /><Button Classes="icon" Width="25" Content="×" Click="Close_Click" ToolTip.Tip="关闭窗口" /></StackPanel></Grid>
-    <Grid Grid.Row="1" ColumnDefinitions="*,39"><Button x:Name="MiniCodeButton" Classes="copyText" Padding="0" Click="CopyCode_Click" IsEnabled="False" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" ToolTip.Tip="点击复制"><TextBlock x:Name="MiniCode" Text="— — —" FontFamily="Menlo, Consolas, monospace" FontSize="42" FontWeight="SemiBold" Foreground="#D8FFEB" /></Button><TextBlock x:Name="MiniCountdown" Grid.Column="1" Text="-- s" Classes="accent" FontSize="11" VerticalAlignment="Center" HorizontalAlignment="Center" /></Grid>
-    <Grid Grid.Row="2" ColumnDefinitions="*,Auto" Margin="0,1,4,0"><ProgressBar x:Name="MiniProgress" Height="2" Minimum="0" Maximum="30" Value="0" VerticalAlignment="Center" Margin="0,0,12,0" /><TextBlock x:Name="MiniHint" Grid.Column="1" Text="" Classes="muted" FontSize="9" VerticalAlignment="Center" /></Grid>
+   <Grid x:Name="MiniPanel" Grid.RowSpan="3" IsVisible="False" RowDefinitions="28,*,34,20" Margin="12,9,12,11">
+    <Grid ColumnDefinitions="*,Auto" Background="Transparent" PointerPressed="Header_PointerPressed">
+     <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center" Margin="3,0,5,0">
+      <Image Source="avares://Mint/Assets/Mint.png" Width="21" Height="21" RenderOptions.BitmapInterpolationMode="HighQuality" />
+      <TextBlock x:Name="MiniSecret" Text="等待 2FA 密钥" FontFamily="Menlo, Consolas, monospace" FontSize="12" Classes="accent" VerticalAlignment="Center" />
+     </StackPanel>
+     <StackPanel Grid.Column="1" Orientation="Horizontal"><Button x:Name="MiniPin" Classes="icon" Width="25" Content="♧" Click="Pin_Click" ToolTip.Tip="置顶" /><Button Classes="icon" Width="25" Content="↗" Click="Compact_Click" ToolTip.Tip="展开完整面板" /><Button Classes="icon" Width="25" Content="×" Click="Close_Click" ToolTip.Tip="关闭窗口" /></StackPanel>
+    </Grid>
+    <Button Grid.Row="1" x:Name="MiniCodeButton" Classes="copyText" Padding="0" Click="CopyCode_Click" IsEnabled="False" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTip.Tip="复制验证码" AutomationProperties.Name="复制迷你验证码">
+     <TextBlock x:Name="MiniCode" Text="— — —" FontFamily="Menlo, Consolas, monospace" FontSize="42" FontWeight="SemiBold" Foreground="#D8FFEB" />
+    </Button>
+    <Button Grid.Row="2" x:Name="MiniPasswordButton" Classes="copyText" Padding="4,2" Click="CopyRandomPassword_Click" IsEnabled="False" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTip.Tip="复制随机密码" AutomationProperties.Name="复制迷你随机密码">
+     <TextBlock x:Name="MiniPasswordValue" Text="—" Classes="accent" FontFamily="Menlo, Consolas, monospace" FontSize="17" />
+    </Button>
+    <Grid Grid.Row="3" ColumnDefinitions="*,44,36" Margin="4,3,4,0">
+     <ProgressBar x:Name="MiniProgress" Height="2" Minimum="0" Maximum="30" Value="0" VerticalAlignment="Center" />
+     <TextBlock x:Name="MiniHint" Grid.Column="1" Text="" Classes="muted" FontSize="9" VerticalAlignment="Center" HorizontalAlignment="Center" />
+     <TextBlock x:Name="MiniCountdown" Grid.Column="2" Text="-- s" Classes="accent" FontSize="11" VerticalAlignment="Center" HorizontalAlignment="Right" />
+    </Grid>
    </Grid>
   </Grid>
  </Border>

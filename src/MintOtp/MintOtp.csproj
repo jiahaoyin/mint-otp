@@ -8,12 +8,15 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <AssemblyName>MintOtp</AssemblyName>
     <RootNamespace>MintOtp</RootNamespace>
-    <Version>1.4.2</Version>
+    <Version>1.4.3</Version>
     <Product>Mint 验证码助手</Product>
     <Description>离线剪贴板 2FA 与账号解析助手</Description>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\MintOtp.Desktop\Assets\Mint.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\MintOtp.Core\MintOtp.Core.csproj" />
+    <Resource Include="..\MintOtp.Desktop\Assets\Mint.png" Link="Assets\Mint.png" />
+    <Resource Include="..\MintOtp.Desktop\Assets\Mint.ico" Link="Assets\Mint.ico" />
   </ItemGroup>
 </Project>

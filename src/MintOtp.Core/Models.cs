@@ -19,6 +19,9 @@ public sealed record ParsedAccount(
 {
     public IReadOnlyList<ParsedField> Fields { get; init; } = Array.Empty<ParsedField>();
     public string? GeneratedPassword { get; init; }
+    public bool HasEmailAndPassword => Password.Length > 0 && Fields.Any(field =>
+        field.Label == "邮箱" || field.Label.StartsWith("邮箱 ", StringComparison.Ordinal) ||
+        field.Label == "账号 / 邮箱" && field.Value.Contains('@'));
 }
 
 public sealed record ParsedField(string Label, string Value);

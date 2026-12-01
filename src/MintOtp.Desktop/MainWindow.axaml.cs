@@ -39,7 +39,7 @@ public partial class MainWindow : Window
         Icon = new WindowIcon(icon);
         Topmost = _settings.AlwaysOnTop;
         SyncSettings();
-        foreach (var toggle in new[] { SettingTopmost, SettingMonitor, SettingAutoShow, SettingAutoCopy, SettingCloseToTray, SettingClear, SettingPasswordEvery2FA })
+        foreach (var toggle in new[] { SettingTopmost, SettingMonitor, SettingAutoShow, SettingAutoCopy, SettingCloseToTray, SettingClear })
             toggle.IsCheckedChanged += SettingChanged;
         _clock.Tick += (_, _) => UpdateCode();
         _statusTimer.Tick += (_, _) => { _statusTimer.Stop(); ResetStatus(); };
@@ -78,9 +78,9 @@ public partial class MainWindow : Window
             return false;
         }
         var selected = result.Accounts.FirstOrDefault(a => a.Otp is not null);
-        selected ??= result.Accounts.FirstOrDefault(RandomPasswordGenerator.HasEmailAndPassword);
+        selected ??= result.Accounts.FirstOrDefault(a => a.HasEmailAndPassword);
         if (automatic && selected is null) return false;
-        _accounts = result.Accounts.Select(a => RandomPasswordGenerator.OnRecognition(a, _settings.GeneratePasswordForEvery2FA)).ToArray();
+        _accounts = result.Accounts.Select(RandomPasswordGenerator.OnRecognition).ToArray();
         int index = selected is null ? 0 : result.Accounts.ToList().IndexOf(selected);
         BatchTab.Content = $"账号 · {_accounts.Count}";
         SelectAccount(_accounts[index]);
@@ -217,7 +217,7 @@ public partial class MainWindow : Window
         if (compact)
         {
             _expandedWidth = Width; _expandedHeight = Height;
-            MinWidth = 280; MinHeight = 124; CanResize = false; Width = 304; Height = 136;
+            MinWidth = 280; MinHeight = 156; CanResize = false; Width = 304; Height = 156;
         }
         else
         {
@@ -248,7 +248,6 @@ public partial class MainWindow : Window
         SettingTopmost.IsChecked = _settings.AlwaysOnTop; SettingMonitor.IsChecked = _settings.MonitorClipboard;
         SettingAutoShow.IsChecked = _settings.AutoShow; SettingAutoCopy.IsChecked = _settings.AutoCopy;
         SettingCloseToTray.IsChecked = _settings.CloseToTray; SettingClear.IsChecked = _settings.ClearClipboardAfter30Seconds;
-        SettingPasswordEvery2FA.IsChecked = _settings.GeneratePasswordForEvery2FA;
         _syncing = false;
     }
     private void SettingChanged(object? sender, RoutedEventArgs args)
@@ -257,7 +256,6 @@ public partial class MainWindow : Window
         _settings.AlwaysOnTop = SettingTopmost.IsChecked == true; _settings.MonitorClipboard = SettingMonitor.IsChecked == true;
         _settings.AutoShow = SettingAutoShow.IsChecked == true; _settings.AutoCopy = SettingAutoCopy.IsChecked == true;
         _settings.CloseToTray = SettingCloseToTray.IsChecked == true; _settings.ClearClipboardAfter30Seconds = SettingClear.IsChecked == true;
-        _settings.GeneratePasswordForEvery2FA = SettingPasswordEvery2FA.IsChecked == true;
         Topmost = _settings.AlwaysOnTop; UpdatePin(); UpdateMonitor(); SaveSettings();
     }
     private void SaveSettings() { if (!SettingsStore.Save(_settings)) SetStatus("偏好本次生效，但未能保存", true); }
@@ -298,9 +296,8 @@ public partial class MainWindow : Window
     private void UpdateRandomPassword()
     {
         string? value = _current?.GeneratedPassword ?? (_current is null ? _standalonePassword : null);
-        RandomPasswordValue.Text = value ?? "—";
-        RandomPasswordValue.FontSize = 19;
-        RandomPasswordDisplayButton.IsEnabled = value is not null;
+        RandomPasswordValue.Text = MiniPasswordValue.Text = value ?? "—";
+        RandomPasswordDisplayButton.IsEnabled = MiniPasswordButton.IsEnabled = value is not null;
     }
     private void RegeneratePassword_Click(object? sender, RoutedEventArgs args)
     {

@@ -346,7 +346,7 @@ Test("Email password pair recognized without 2FA", () =>
 {
     var row = ClipboardParser.Parse("hello@example.com-Pass!2026").Accounts.Single();
     True(row.Otp is null && row.Password == "Pass!2026");
-    True(RandomPasswordGenerator.OnRecognition(row, false).GeneratedPassword?.Length is >= 9 and <= 16);
+    True(RandomPasswordGenerator.OnRecognition(row).GeneratedPassword is null);
 });
 Test("Password generator categories and alphabet", () =>
 {
@@ -370,26 +370,29 @@ Test("Password generator categories and alphabet", () =>
 Test("Password policy preserves original credentials", () =>
 {
     var row = ClipboardParser.Parse($"hello@example.com-Pass!2026-{secret}").Accounts.Single();
-    var generated = RandomPasswordGenerator.OnRecognition(row, false);
+    var generated = RandomPasswordGenerator.OnRecognition(row);
     Equal("Pass!2026", generated.Password); True(generated.Fields.SequenceEqual(row.Fields));
     True(generated.GeneratedPassword is { Length: >= 9 and <= 16 });
 });
-Test("Bare 2FA optional password policy", () =>
+Test("Bare 2FA refreshes its password on each recognition", () =>
 {
     var row = ClipboardParser.Parse(secret).Accounts.Single();
-    True(RandomPasswordGenerator.OnRecognition(row, false).GeneratedPassword is null);
-    True(RandomPasswordGenerator.OnRecognition(row, true).GeneratedPassword is { Length: >= 9 and <= 16 });
+    var first = RandomPasswordGenerator.OnRecognition(row);
+    var second = RandomPasswordGenerator.OnRecognition(first);
+    True(first.GeneratedPassword is { Length: >= 9 and <= 16 });
+    True(second.GeneratedPassword is { Length: >= 9 and <= 16 });
+    True(first.GeneratedPassword != second.GeneratedPassword);
 });
 Test("No password generated for arbitrary account text", () =>
 {
     var row = ClipboardParser.Parse("user---password---invalid").Accounts.Single();
-    True(RandomPasswordGenerator.OnRecognition(row, true).GeneratedPassword is null);
+    True(RandomPasswordGenerator.OnRecognition(row).GeneratedPassword is null);
 });
-Test("Numeric credential still triggers password generation", () =>
+Test("Numeric credential without 2FA does not generate a password", () =>
 {
     var row = ClipboardParser.Parse("hello@example.com-123456").Accounts.Single();
     True(row.Otp is null && row.StaticCode is null);
-    True(RandomPasswordGenerator.OnRecognition(row, false).GeneratedPassword is { Length: >= 9 and <= 16 });
+    True(RandomPasswordGenerator.OnRecognition(row).GeneratedPassword is null);
 });
 
 Console.WriteLine($"Core verification: {passed} passed, {failures.Count} failed.");

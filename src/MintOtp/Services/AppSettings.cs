@@ -10,5 +10,4 @@ public sealed class AppSettings
     public bool ClearClipboardAfter30Seconds { get; set; }
     public bool CloseToTray { get; set; } = true;
     public bool CompactMode { get; set; }
-    public bool GeneratePasswordForEvery2FA { get; set; }
 }
