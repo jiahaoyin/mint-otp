@@ -1,0 +1,20 @@
+<Application xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="MintOtp.Desktop.App" RequestedThemeVariant="Dark">
+ <Application.Styles>
+  <FluentTheme />
+  <Style Selector="Window"><Setter Property="FontFamily" Value="Segoe UI, PingFang SC, Microsoft YaHei UI, sans-serif" /><Setter Property="Background" Value="#101417" /><Setter Property="Foreground" Value="#EDF5F2" /></Style>
+  <Style Selector="TextBlock"><Setter Property="FontSize" Value="13" /><Setter Property="Foreground" Value="#EDF5F2" /></Style>
+  <Style Selector="TextBlock.muted"><Setter Property="Foreground" Value="#A5B6BC" /><Setter Property="FontSize" Value="11" /></Style>
+  <Style Selector="TextBlock.accent"><Setter Property="Foreground" Value="#9DF4CF" /></Style>
+  <Style Selector="Button"><Setter Property="CornerRadius" Value="8" /><Setter Property="Cursor" Value="Hand" /><Setter Property="Padding" Value="12,8" /><Setter Property="Background" Value="#242D31" /><Setter Property="Foreground" Value="#EDF5F2" /><Setter Property="BorderThickness" Value="0" /><Setter Property="FontSize" Value="12" /></Style>
+  <Style Selector="Button.primary"><Setter Property="Background" Value="#9DF4CF" /><Setter Property="Foreground" Value="#102D23" /><Setter Property="FontWeight" Value="SemiBold" /><Setter Property="HorizontalContentAlignment" Value="Center" /></Style>
+  <Style Selector="Button.primary:pointerover /template/ ContentPresenter"><Setter Property="Background" Value="#BBFFDF" /><Setter Property="Foreground" Value="#102D23" /></Style>
+  <Style Selector="Button.icon"><Setter Property="Width" Value="29" /><Setter Property="Height" Value="29" /><Setter Property="Padding" Value="0" /><Setter Property="Background" Value="Transparent" /><Setter Property="HorizontalContentAlignment" Value="Center" /><Setter Property="VerticalContentAlignment" Value="Center" /><Setter Property="FontSize" Value="16" /></Style>
+  <Style Selector="Button.link"><Setter Property="Background" Value="Transparent" /><Setter Property="Foreground" Value="#9DF4CF" /><Setter Property="FontSize" Value="11" /></Style>
+  <Style Selector="Button.copyText"><Setter Property="Background" Value="Transparent" /><Setter Property="BorderThickness" Value="0" /><Setter Property="Padding" Value="4,3" /><Setter Property="CornerRadius" Value="6" /><Setter Property="HorizontalContentAlignment" Value="Left" /><Setter Property="MinHeight" Value="24" /></Style>
+  <Style Selector="Button.copyText:pointerover /template/ ContentPresenter"><Setter Property="Background" Value="#2B4037" /></Style>
+  <Style Selector="Button.copyText:disabled"><Setter Property="Cursor" Value="Arrow" /></Style>
+  <Style Selector="TextBox"><Setter Property="Background" Value="#141B1F" /><Setter Property="BorderBrush" Value="#34413F" /><Setter Property="Foreground" Value="#EDF5F2" /><Setter Property="CornerRadius" Value="8" /><Setter Property="FontSize" Value="12" /><Setter Property="Padding" Value="12,10" /></Style>
+  <Style Selector="ProgressBar"><Setter Property="Foreground" Value="#9DF4CF" /><Setter Property="Background" Value="#344E41" /><Setter Property="Height" Value="3" /><Setter Property="BorderThickness" Value="0" /></Style>
+  <Style Selector="ToggleSwitch"><Setter Property="Foreground" Value="#EDF5F2" /><Setter Property="FontSize" Value="12" /><Setter Property="Margin" Value="0,7" /></Style>
+ </Application.Styles>
+</Application>

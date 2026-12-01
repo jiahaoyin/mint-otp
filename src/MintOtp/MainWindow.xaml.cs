@@ -1,0 +1,431 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using MintOtp.Core;
+using MintOtp.Services;
+
+namespace MintOtp;
+
+public partial class MainWindow : Window
+{
+    private readonly AppSettings _settings;
+    private readonly DispatcherTimer _clock;
+    private readonly DispatcherTimer _statusTimer;
+    private ClipboardMonitor? _clipboard;
+    private NativeWindowService? _native;
+    private IReadOnlyList<ParsedAccount> _accounts = Array.Empty<ParsedAccount>();
+    private ParsedAccount? _current;
+    private bool _exiting;
+    private bool _batchOpen;
+    private bool _loaded;
+    private long _lastSecond = -1;
+    private double _expandedHeight = 650;
+    private double _expandedWidth = 420;
+    private string? _standalonePassword;
+    private int _copyRequest;
+
+    public MainWindow() : this(SettingsStore.Load()) { }
+
+    public MainWindow(AppSettings settings)
+    {
+        InitializeComponent();
+        using (var icon = NativeWindowService.CreateAppIcon())
+        {
+            Icon = Imaging.CreateBitmapSourceFromHIcon(icon.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+            Icon.Freeze();
+        }
+        _settings = settings;
+        _clock = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
+        _clock.Tick += (_, _) => UpdateCode();
+        _statusTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+        _statusTimer.Tick += (_, _) => { _statusTimer.Stop(); ResetStatus(); };
+        SyncSettings();
+        Topmost = _settings.AlwaysOnTop;
+        UpdatePin();
+        MaxHeight = Math.Max(340, SystemParameters.WorkArea.Height - 12);
+        Height = Math.Min(650, MaxHeight);
+        _expandedHeight = Height;
+        if (_settings.CompactMode) ApplyCompact(true);
+        SourceInitialized += (_, _) =>
+        {
+            _clipboard = new ClipboardMonitor(this) { Enabled = _settings.MonitorClipboard };
+            _clipboard.TextReceived += (_, args) => ParseInput(args.Text, !args.IsManual);
+            _clipboard.StatusChanged += (_, status) => SetStatus(status);
+            _native = new NativeWindowService(this, CopyCurrentCode, RestoreWindow);
+            if (!_native.RegisterHotkeys()) HotkeyStatus.Text = "部分全局快捷键被其他程序占用，可使用界面按钮。";
+            _native.CreateTray(ExitApplication);
+        };
+    }
+
+    private void Window_Loaded(object sender, RoutedEventArgs e)
+    {
+        if (_loaded) return;
+        _loaded = true;
+        _clock.Start();
+        UpdateMonitorState();
+        if (Environment.GetCommandLineArgs().Contains("--demo", StringComparer.OrdinalIgnoreCase))
+            ParseInput("hello@example.com-MintDemo2026!--JBSWY3DPEHPK3PXP----backup@example.com-区域：US-备用字符ABC", false);
+        else if (_settings.MonitorClipboard) _clipboard?.ReadNow();
+    }
+
+    private void ParseInput(string text, bool automatic)
+    {
+        var result = ClipboardParser.Parse(text);
+        if (!result.IsRecognized || result.Accounts.Count == 0)
+        {
+            if (!automatic) SetStatus(result.Error ?? "未识别到内容，请粘贴 2FA 密钥或账号串。", true);
+            return;
+        }
+        // A copied account without usable 2FA must not evict the currently useful code.
+        var preferred = result.Accounts.FirstOrDefault(a => a.Otp is not null);
+        preferred ??= result.Accounts.FirstOrDefault(RandomPasswordGenerator.HasEmailAndPassword);
+        if (automatic && preferred is null) return;
+        _accounts = result.Accounts.Select(a => RandomPasswordGenerator.OnRecognition(a, _settings.GeneratePasswordForEvery2FA)).ToArray();
+        int selectedIndex = preferred is null ? 0 : result.Accounts.ToList().IndexOf(preferred);
+        BatchTab.Content = $"账号 · {_accounts.Count}";
+        SelectAccount(_accounts[selectedIndex]);
+        BuildAccountList();
+        if (!automatic) InputText.Clear();
+        SetStatus(result.Error ?? (_accounts.Count == 1 ? "已识别" : $"已识别 {_accounts.Count} 个账号"), result.Error is not null);
+        if (automatic && _settings.AutoShow)
+        {
+            RestoreWindow(activate: false);
+        }
+        if (automatic && _settings.AutoCopy && GetCurrentCode() is { Length: > 0 } code)
+            CopyValue(code, "验证码（自动）");
+    }
+
+    private void SelectAccount(ParsedAccount account)
+    {
+        _current = account;
+        _lastSecond = -1;
+        UpdateRandomPassword();
+        MiniSecretLabel.Text = account.Otp is { } otp ? AbbreviateSecret(otp.Secret) : "等待有效 2FA";
+        ProfileLabel.Text = account.Account.Length > 0 ? account.Account : account.Otp?.Label is { Length: > 0 } label ? label : "来自剪贴板的 2FA";
+        AlgorithmLabel.Text = account.Otp?.Algorithm ?? "—";
+        CodeTypeLabel.Text = account.Otp is not null ? "验证码" : "等待密钥";
+        FieldsList.Children.Clear();
+        for (int i = 0; i < account.Fields.Count; i++)
+        {
+            ParsedField field = account.Fields[i];
+            if (i > 0) FieldsList.Children.Add(new Border { Height = 1, Background = (Brush)FindResource("Line") });
+            var row = new Grid { MinHeight = 42, DataContext = field };
+            row.ColumnDefinitions.Add(new ColumnDefinition());
+            var lines = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            lines.Children.Add(new TextBlock { Text = field.Label, FontSize = 10, Foreground = (Brush)FindResource("Muted") });
+            var value = new TextBlock
+            {
+                Text = field.Value, FontSize = 13, TextWrapping = TextWrapping.Wrap,
+                LineHeight = 18
+            };
+            var copy = new Button
+            {
+                Style = (Style)FindResource("CopyTextButton"), Content = value, ToolTip = "点击复制",
+                Tag = field, HorizontalAlignment = HorizontalAlignment.Stretch,
+                Margin = new Thickness(-4, 1, -4, 0)
+            };
+            System.Windows.Automation.AutomationProperties.SetName(copy, $"复制{field.Label}");
+            copy.Click += CopyField_Click;
+            lines.Children.Add(copy);
+            lines.Margin = new Thickness(0, 4, 0, 4);
+            row.Children.Add(lines);
+            FieldsList.Children.Add(row);
+        }
+        FieldCountLabel.Text = $"{account.Fields.Count} 项";
+        DetailsPanel.Visibility = account.Fields.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        WarningText.Text = account.Warning ?? "";
+        WarningText.Visibility = account.Warning is null ? Visibility.Collapsed : Visibility.Visible;
+        UpdateCode();
+    }
+
+    private void BuildAccountList()
+    {
+        AccountList.Children.Clear();
+        for (int i = 0; i < _accounts.Count; i++)
+        {
+            ParsedAccount account = _accounts[i];
+            var button = new Button
+            {
+                Content = $"{i + 1:00}   {(account.Account.Length > 0 ? account.Account : account.Otp?.Label is { Length: > 0 } label ? label : "独立 2FA / 验证码")}",
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+                Margin = new Thickness(0, 2, 0, 2),
+                Padding = new Thickness(10, 8, 10, 8),
+                Background = ReferenceEquals(account, _current) ? new SolidColorBrush(Color.FromRgb(42, 64, 53)) : Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                ToolTip = "切换到此账号"
+            };
+            // Text trimming bounds unusually long usernames within the list.
+            button.Content = new TextBlock { Text = (string)button.Content, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 310, FontSize = 12 };
+            button.Click += (_, _) => { SelectAccount(account); BuildAccountList(); SetStatus("已切换账号"); };
+            AccountList.Children.Add(button);
+        }
+    }
+
+    private void UpdateCode()
+    {
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        if (_current?.Otp is { } profile)
+        {
+            double seconds = profile.Period - now.ToUnixTimeMilliseconds() / 1000d % profile.Period;
+            TimeProgress.Maximum = profile.Period;
+            TimeProgress.Value = seconds;
+            CountdownLabel.Text = $"{Math.Ceiling(seconds):00} s";
+            TimeProgress.Foreground = (Brush)FindResource(seconds <= 5 ? "Warn" : "Accent");
+            MiniTimeProgress.Maximum = profile.Period;
+            MiniTimeProgress.Value = seconds;
+            MiniTimeProgress.Foreground = TimeProgress.Foreground;
+            MiniCountdownLabel.Text = CountdownLabel.Text;
+            if (_lastSecond == now.ToUnixTimeSeconds()) return;
+            _lastSecond = now.ToUnixTimeSeconds();
+            try
+            {
+                string code = Totp.Generate(profile, now);
+                CodeDisplay.Text = FormatCode(code);
+                CodeDisplay.FontSize = code.Length == 8 ? 43 : 55;
+                NextCodeLabel.Text = $"下一组 {FormatCode(Totp.Generate(profile, now.AddSeconds(Totp.SecondsRemaining(profile, now))))}";
+                CodeDisplayButton.IsEnabled = true;
+            }
+            catch (Exception ex) when (ex is ArgumentException or FormatException or InvalidOperationException)
+            {
+                CodeDisplay.Text = "— — —";
+                CodeDisplayButton.IsEnabled = false;
+                SetStatus("无法生成验证码，请检查密钥和系统时间。", true);
+            }
+        }
+        else
+        {
+            CodeDisplay.Text = "— — —";
+            CodeDisplay.FontSize = 55;
+            CodeDisplayButton.IsEnabled = false;
+            NextCodeLabel.Text = "";
+            CountdownLabel.Text = "-- s";
+            TimeProgress.Value = 0;
+            MiniTimeProgress.Value = 0;
+            MiniCountdownLabel.Text = "-- s";
+        }
+        MiniCodeDisplay.Text = CodeDisplay.Text;
+        MiniCodeDisplay.FontSize = _current?.Otp?.Digits == 8 ? 35 : 43;
+        MiniCopyButton.IsEnabled = CodeDisplayButton.IsEnabled;
+    }
+
+    private string? GetCurrentCode()
+    {
+        if (_current?.Otp is not { } profile) return null;
+        try { return Totp.Generate(profile, DateTimeOffset.UtcNow); }
+        catch (Exception ex) when (ex is ArgumentException or FormatException or InvalidOperationException) { SetStatus("验证码生成失败，请检查密钥。", true); return null; }
+    }
+    private static string FormatCode(string code) => code.Insert(code.Length / 2, " ");
+    private static string AbbreviateSecret(string secret) => secret.Length > 8 ? $"{secret[..4]} … {secret[^4..]}" : $"{secret[..Math.Min(2, secret.Length)]} …";
+    private void CopyCurrentCode() { if (GetCurrentCode() is { Length: > 0 } code) CopyValue(code, "验证码", true); else SetStatus("先复制或粘贴一个 2FA 密钥。", true); }
+    private async void CopyValue(string? value, string name, bool refreshCode = false)
+    {
+        if (string.IsNullOrEmpty(value)) return;
+        int request = ++_copyRequest;
+        if (_clipboard is null) return;
+        // A clipboard lock can straddle a TOTP boundary; compute again on retries.
+        TotpProfile? profile = refreshCode ? _current?.Otp : null;
+        var result = profile is null
+            ? await _clipboard.CopyAsync(value, _settings.ClearClipboardAfter30Seconds)
+            : await _clipboard.CopyAsync(() => Totp.Generate(profile, DateTimeOffset.UtcNow), _settings.ClearClipboardAfter30Seconds);
+        if (request != _copyRequest || _exiting) return;
+        if (result == ClipboardCopyResult.Success)
+            SetStatus($"✓ 已复制{name}" + (_settings.ClearClipboardAfter30Seconds ? " · 30 秒后清理" : ""));
+        else if (result == ClipboardCopyResult.Failed) SetStatus("剪贴板持续被其他程序占用，自动重试未成功。", true);
+    }
+    private void SetStatus(string text, bool warning = false)
+    {
+        StatusText.Text = text;
+        StatusText.Foreground = (Brush)FindResource(warning ? "Warn" : "Accent");
+        MiniHint.Text = text.StartsWith("✓", StringComparison.Ordinal) ? "已复制" : warning ? "!" : "";
+        _statusTimer.Stop(); _statusTimer.Start();
+    }
+    private void ResetStatus()
+    {
+        StatusText.Foreground = (Brush)FindResource("Muted");
+        StatusText.Text = "";
+        MiniHint.Text = "";
+    }
+    private void SyncSettings()
+    {
+        SettingTopmost.IsChecked = _settings.AlwaysOnTop;
+        SettingMonitor.IsChecked = _settings.MonitorClipboard;
+        SettingAutoShow.IsChecked = _settings.AutoShow;
+        SettingAutoCopy.IsChecked = _settings.AutoCopy;
+        SettingClear.IsChecked = _settings.ClearClipboardAfter30Seconds;
+        SettingTray.IsChecked = _settings.CloseToTray;
+        SettingPasswordEvery2FA.IsChecked = _settings.GeneratePasswordForEvery2FA;
+    }
+    private void SaveSettings()
+    {
+        if (!SettingsStore.Save(_settings)) SetStatus("偏好暂时无法保存，本次使用仍然生效。", true);
+    }
+    private void UpdatePin()
+    {
+        PinButton.Foreground = (Brush)FindResource(Topmost ? "Accent" : "Muted");
+        PinButton.Background = Topmost ? new SolidColorBrush(Color.FromRgb(35, 53, 47)) : Brushes.Transparent;
+        PinButton.ToolTip = Topmost ? "已置顶 · 点击取消" : "窗口置顶";
+        MiniPinButton.Foreground = PinButton.Foreground;
+        MiniPinButton.Background = PinButton.Background;
+        MiniPinButton.ToolTip = PinButton.ToolTip;
+    }
+    private void UpdateMonitorState()
+    {
+        if (_clipboard is not null) _clipboard.Enabled = _settings.MonitorClipboard;
+        MonitorDot.Fill = (Brush)FindResource(_settings.MonitorClipboard ? "Accent" : "Warn");
+        MonitorLabel.Text = _settings.MonitorClipboard ? "监听中" : "已暂停";
+        MonitorButton.Content = _settings.MonitorClipboard ? "暂停" : "继续";
+    }
+    private void ApplyCompact(bool compact)
+    {
+        SettingsOverlay.Visibility = Visibility.Collapsed;
+        foreach (UIElement element in new UIElement[] { StandardHeader, MainScroll, StandardFooter })
+            element.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        MiniPanel.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
+        if (WindowState == WindowState.Maximized) WindowState = WindowState.Normal;
+        if (compact)
+        {
+            _expandedHeight = Height;
+            _expandedWidth = Width;
+            MinWidth = 280; MinHeight = 124;
+            Width = 304; Height = 136;
+            ResizeMode = ResizeMode.NoResize;
+        }
+        else
+        {
+            MinWidth = 400; MinHeight = 340;
+            Width = Math.Max(_expandedWidth, 400);
+            Height = Math.Min(Math.Max(_expandedHeight, 650), MaxHeight);
+            ResizeMode = ResizeMode.CanResize;
+        }
+        if (_loaded) KeepOnScreen();
+    }
+    public void RestoreWindow() => RestoreWindow(activate: true);
+
+    private void RestoreWindow(bool activate)
+    {
+        if (_exiting) return;
+        // All restore routes (relaunch, tray, shortcut, clipboard) share WPF visibility.
+        bool previousShowActivated = ShowActivated;
+        try
+        {
+            ShowActivated = activate;
+            if (!IsVisible) Show();
+            if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+            KeepOnScreen();
+            UpdateCode();
+            if (activate) Activate();
+        }
+        finally { ShowActivated = previousShowActivated; }
+    }
+
+    private void KeepOnScreen()
+    {
+        var source = PresentationSource.FromVisual(this);
+        if (source?.CompositionTarget is null) return;
+        var area = System.Windows.Forms.Screen.FromHandle(new WindowInteropHelper(this).Handle).WorkingArea;
+        var bounds = Rect.Transform(new Rect(area.X, area.Y, area.Width, area.Height), source.CompositionTarget.TransformFromDevice);
+        Left = Math.Clamp(Left, bounds.Left, Math.Max(bounds.Left, bounds.Right - ActualWidth));
+        Top = Math.Clamp(Top, bounds.Top, Math.Max(bounds.Top, bounds.Bottom - ActualHeight));
+    }
+    private void ExitApplication() { _exiting = true; Close(); }
+    private void Window_Closing(object? sender, CancelEventArgs e)
+    {
+        if (!_exiting && _settings.CloseToTray) { e.Cancel = true; Hide(); return; }
+        _clock.Stop(); _statusTimer.Stop();
+        _clipboard?.Dispose(); _native?.Dispose();
+        _accounts = Array.Empty<ParsedAccount>(); _current = null; _standalonePassword = null; InputText.Clear();
+    }
+    private void Header_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.OriginalSource is DependencyObject source)
+        {
+            for (DependencyObject? cursor = source; cursor is not null; cursor = VisualTreeHelper.GetParent(cursor))
+                if (cursor is Button) return;
+        }
+        if (e.LeftButton == MouseButtonState.Pressed && e.ClickCount == 1) DragMove();
+    }
+    private void Window_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) { ParseInput(InputText.Text, false); e.Handled = true; }
+        if (e.Key == Key.Escape) { SettingsOverlay.Visibility = Visibility.Collapsed; Keyboard.ClearFocus(); }
+    }
+    private void Pin_Click(object sender, RoutedEventArgs e) { Topmost = !Topmost; _settings.AlwaysOnTop = Topmost; SyncSettings(); UpdatePin(); SaveSettings(); SetStatus(Topmost ? "窗口已置顶" : "已取消置顶"); }
+    private void Settings_Click(object sender, RoutedEventArgs e) { SettingsOverlay.Visibility = SettingsOverlay.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible; }
+    private void Setting_Changed(object sender, RoutedEventArgs e)
+    {
+        _settings.AlwaysOnTop = SettingTopmost.IsChecked == true;
+        _settings.MonitorClipboard = SettingMonitor.IsChecked == true;
+        _settings.AutoShow = SettingAutoShow.IsChecked == true;
+        _settings.AutoCopy = SettingAutoCopy.IsChecked == true;
+        _settings.ClearClipboardAfter30Seconds = SettingClear.IsChecked == true;
+        _settings.CloseToTray = SettingTray.IsChecked == true;
+        _settings.GeneratePasswordForEvery2FA = SettingPasswordEvery2FA.IsChecked == true;
+        Topmost = _settings.AlwaysOnTop; UpdatePin(); UpdateMonitorState(); SaveSettings(); SetStatus("偏好已更新");
+    }
+    private void Monitor_Click(object sender, RoutedEventArgs e) { _settings.MonitorClipboard = !_settings.MonitorClipboard; UpdateMonitorState(); SyncSettings(); SaveSettings(); ResetStatus(); }
+    private void Compact_Click(object sender, RoutedEventArgs e) { _settings.CompactMode = !_settings.CompactMode; ApplyCompact(_settings.CompactMode); SaveSettings(); }
+    private void Minimize_Click(object sender, RoutedEventArgs e) { WindowState = WindowState.Minimized; }
+    private void Close_Click(object sender, RoutedEventArgs e) => Close();
+    private void Exit_Click(object sender, RoutedEventArgs e) => ExitApplication();
+    private void Parse_Click(object sender, RoutedEventArgs e) => ParseInput(InputText.Text, false);
+    private void ReadClipboard_Click(object sender, RoutedEventArgs e) => _clipboard?.ReadNow();
+    private void CopyCode_Click(object sender, RoutedEventArgs e) => CopyCurrentCode();
+    private void UpdateRandomPassword()
+    {
+        string? password = _current?.GeneratedPassword ?? (_current is null ? _standalonePassword : null);
+        RandomPasswordValue.Text = password ?? "—";
+        RandomPasswordValue.FontSize = 19;
+        RandomPasswordDisplayButton.IsEnabled = password is not null;
+    }
+    private void RegeneratePassword_Click(object sender, RoutedEventArgs e)
+    {
+        string password = RandomPasswordGenerator.Generate();
+        if (_current is not null)
+        {
+            var accounts = _accounts.ToArray();
+            int index = Array.IndexOf(accounts, _current);
+            _current = _current with { GeneratedPassword = password };
+            if (index >= 0) accounts[index] = _current;
+            _accounts = accounts;
+            BuildAccountList();
+        }
+        else _standalonePassword = password;
+        UpdateRandomPassword();
+        SetStatus($"已生成新的 {password.Length} 位随机密码");
+    }
+    private void CopyRandomPassword_Click(object sender, RoutedEventArgs e) =>
+        CopyValue(_current?.GeneratedPassword ?? (_current is null ? _standalonePassword : null), "随机密码");
+    private void CopyField_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: ParsedField field }) CopyValue(field.Value, field.Label);
+    }
+    private void InputText_TextChanged(object sender, TextChangedEventArgs e) { if (InputHint is not null) InputHint.Text = InputText.Text.Length == 0 ? "" : $"{InputText.Text.Length:N0} 字符"; }
+    private void LiveTab_Click(object sender, RoutedEventArgs e) { _batchOpen = false; UpdateTabs(); }
+    private void BatchTab_Click(object sender, RoutedEventArgs e) { _batchOpen = true; UpdateTabs(); }
+    private void UpdateTabs()
+    {
+        BatchPanel.Visibility = _batchOpen ? Visibility.Visible : Visibility.Collapsed;
+        LiveTab.Background = _batchOpen ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(35, 53, 47));
+        BatchTab.Background = _batchOpen ? new SolidColorBrush(Color.FromRgb(35, 53, 47)) : Brushes.Transparent;
+        LiveTab.Foreground = (Brush)FindResource(_batchOpen ? "Muted" : "Accent");
+        BatchTab.Foreground = (Brush)FindResource(_batchOpen ? "Accent" : "Muted");
+    }
+    private void Clear_Click(object sender, RoutedEventArgs e)
+    {
+        _accounts = Array.Empty<ParsedAccount>(); _current = null; _lastSecond = -1;
+        _standalonePassword = null; UpdateRandomPassword();
+        AccountList.Children.Clear(); FieldsList.Children.Clear(); InputText.Clear();
+        BatchTab.Content = "账号 · 0"; ProfileLabel.Text = "等待密钥"; CodeTypeLabel.Text = "验证码"; AlgorithmLabel.Text = "TOTP";
+        MiniSecretLabel.Text = "等待 2FA 密钥";
+        WarningText.Visibility = Visibility.Collapsed; DetailsPanel.Visibility = Visibility.Collapsed;
+        FieldCountLabel.Text = ""; UpdateCode(); SetStatus("已清空");
+    }
+}

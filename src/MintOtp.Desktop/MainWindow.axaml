@@ -1,0 +1,67 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="MintOtp.Desktop.MainWindow"
+ Title="Mint · 验证码助手" Width="420" Height="650" MinWidth="400" MinHeight="340" WindowStartupLocation="CenterScreen" SystemDecorations="None" ExtendClientAreaToDecorationsHint="True">
+ <Border BorderBrush="#34433F" BorderThickness="1" CornerRadius="12" Background="#101417" ClipToBounds="True">
+  <Grid RowDefinitions="52,*,28">
+   <Grid x:Name="StandardHeader" Grid.Row="0" ColumnDefinitions="40,*,Auto" Margin="22,0,12,0" Background="Transparent" PointerPressed="Header_PointerPressed">
+    <Border Width="32" Height="32" CornerRadius="10" Background="#9DF4CF" HorizontalAlignment="Left" VerticalAlignment="Center"><TextBlock Text="m" FontSize="27" FontWeight="Bold" Foreground="#102D23" HorizontalAlignment="Center" Margin="0,-4,0,0" /></Border>
+    <TextBlock Grid.Column="1" VerticalAlignment="Center" Text="MINT" FontSize="16" FontWeight="Bold" />
+    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Spacing="2">
+     <Button Classes="icon" Content="↙" Click="Compact_Click" ToolTip.Tip="切换迷你窗口" />
+     <Button x:Name="PinButton" Classes="icon" Content="♧" Click="Pin_Click" ToolTip.Tip="窗口置顶" />
+     <Button Classes="icon" Content="⚙" Click="Settings_Click" ToolTip.Tip="偏好设置" />
+     <Button Classes="icon" Content="−" Click="Minimize_Click" ToolTip.Tip="最小化" />
+     <Button Classes="icon" Content="×" Click="Close_Click" ToolTip.Tip="关闭窗口" />
+    </StackPanel>
+   </Grid>
+   <ScrollViewer x:Name="MainScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="22,0,22,16">
+    <StackPanel Spacing="14">
+     <Grid ColumnDefinitions="*,Auto"><StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center"><Ellipse x:Name="MonitorDot" Width="6" Height="6" Fill="#9DF4CF" /><TextBlock x:Name="MonitorLabel" Text="监听中" Classes="muted" /></StackPanel><Button x:Name="MonitorButton" Grid.Column="1" Classes="link" Content="暂停" Click="Monitor_Click" /></Grid>
+     <Grid ColumnDefinitions="*,Auto"><StackPanel Orientation="Horizontal" Spacing="4"><Button x:Name="LiveTab" Content="当前" Click="Live_Click" /><Button x:Name="BatchTab" Classes="link" Content="账号 · 0" Click="Batch_Click" /></StackPanel><Button Grid.Column="1" Classes="icon" Content="⌫" Click="Clear_Click" ToolTip.Tip="清空当前会话" /></Grid>
+     <Border x:Name="BatchPanel" IsVisible="False" Background="#191F23" CornerRadius="10" Padding="12"><ScrollViewer MaxHeight="180"><StackPanel x:Name="AccountList" Spacing="4" /></ScrollViewer></Border>
+     <Border Background="#1B2A25" BorderBrush="#38594A" BorderThickness="1" CornerRadius="14" Padding="22,17,22,15">
+      <StackPanel Spacing="9">
+       <Grid ColumnDefinitions="*,Auto"><StackPanel Spacing="6"><TextBlock x:Name="CodeType" Text="验证码" Classes="accent" FontWeight="SemiBold" FontSize="12" /><TextBlock x:Name="ProfileLabel" Text="等待密钥" Classes="muted" TextTrimming="CharacterEllipsis" /></StackPanel><Border Grid.Column="1" Background="#2D4338" CornerRadius="5" Padding="7,4" VerticalAlignment="Top"><TextBlock x:Name="AlgorithmLabel" Text="TOTP" Classes="accent" FontSize="10" /></Border></Grid>
+       <Button x:Name="CodeDisplayButton" Classes="copyText" HorizontalAlignment="Center" Padding="6,3" Click="CopyCode_Click" ToolTip.Tip="点击复制" IsEnabled="False" AutomationProperties.Name="点击复制验证码"><TextBlock x:Name="CodeDisplay" Text="— — —" FontFamily="Menlo, Consolas, monospace" FontSize="53" FontWeight="SemiBold" Foreground="#D8FFEB" /></Button>
+       <Grid ColumnDefinitions="*,Auto"><TextBlock x:Name="NextCodeLabel" Text="" Classes="muted" FontSize="10" /><TextBlock x:Name="Countdown" Grid.Column="1" Text="-- s" Classes="accent" FontSize="11" /></Grid>
+       <ProgressBar x:Name="TimeProgress" Minimum="0" Maximum="30" Value="0" Margin="0,2,0,4" />
+      </StackPanel>
+     </Border>
+     <StackPanel Spacing="9">
+      <Grid ColumnDefinitions="*,Auto"><TextBlock Text="随机密码" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" /><Button Grid.Column="1" Classes="icon" Content="↻" Click="RegeneratePassword_Click" ToolTip.Tip="换一组" /></Grid>
+      <Border Background="#1C2926" BorderBrush="#38594A" BorderThickness="1" CornerRadius="10" Padding="9,8">
+       <Button x:Name="RandomPasswordDisplayButton" Classes="copyText" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Click="CopyRandomPassword_Click" ToolTip.Tip="点击复制" IsEnabled="False" AutomationProperties.Name="点击复制随机密码"><TextBlock x:Name="RandomPasswordValue" Text="—" Classes="accent" FontFamily="Menlo, Consolas, monospace" FontSize="19" TextWrapping="Wrap" TextAlignment="Center" /></Button>
+      </Border>
+     </StackPanel>
+     <StackPanel x:Name="DetailsPanel" Spacing="9" IsVisible="False"><Grid ColumnDefinitions="*,Auto"><TextBlock Text="内容" FontWeight="SemiBold" FontSize="12" /><TextBlock x:Name="FieldCount" Grid.Column="1" Text="" Classes="muted" FontSize="10" /></Grid><Border Background="#191F23" BorderBrush="#303B41" BorderThickness="1" CornerRadius="10" Padding="13,3"><StackPanel x:Name="FieldsList" /></Border><TextBlock x:Name="WarningText" IsVisible="False" Foreground="#F5C985" FontSize="11" TextWrapping="Wrap" /></StackPanel>
+     <StackPanel Spacing="8"><Grid ColumnDefinitions="*,Auto"><TextBlock Text="手动解析" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" /><Button Grid.Column="1" Classes="link" Content="粘贴" Click="Read_Click" /></Grid><TextBox x:Name="InputText" Height="54" AcceptsReturn="True" TextWrapping="Wrap" MaxLength="131072" Watermark="密钥或账号串" /><Button Content="解析" Click="Parse_Click" HorizontalAlignment="Right" /></StackPanel>
+    </StackPanel>
+   </ScrollViewer>
+   <Border x:Name="StandardFooter" Grid.Row="2" BorderBrush="#273138" BorderThickness="0,1,0,0" Padding="22,0"><TextBlock x:Name="StatusText" Text="" Classes="muted" FontSize="10" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" /></Border>
+   <Border x:Name="SettingsPanel" Grid.Row="1" Background="#101417" Padding="24,8,24,20" IsVisible="False"><ScrollViewer><StackPanel Spacing="8">
+    <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,20"><TextBlock Text="设置" FontSize="23" FontWeight="SemiBold" /><Button Grid.Column="1" Classes="icon" Content="×" Click="Settings_Click" VerticalAlignment="Top" /></Grid>
+    <TextBlock Text="窗口" Classes="accent" FontSize="11" />
+    <ToggleSwitch x:Name="SettingTopmost" Content="置顶" />
+    <ToggleSwitch x:Name="SettingMonitor" Content="自动识别" />
+    <ToggleSwitch x:Name="SettingAutoShow" Content="识别后显示窗口" ToolTip.Tip="不抢占其他窗口焦点" />
+    <ToggleSwitch x:Name="SettingAutoCopy" Content="识别后复制验证码" />
+    <ToggleSwitch x:Name="SettingCloseToTray" Content="关闭到菜单栏" />
+    <ToggleSwitch x:Name="SettingPasswordEvery2FA" Content="每次识别 2FA 都生成密码" />
+    <TextBlock Text="默认遇到邮箱和密码时生成。" Classes="muted" />
+    <ToggleSwitch x:Name="SettingClear" Content="30 秒后清理复制内容" ToolTip.Tip="仅清理本工具写入且未被替换的内容" />
+    <Border Height="1" Background="#303B41" Margin="0,8" />
+    <TextBlock Text="快捷键" FontWeight="SemiBold" Margin="0,8" />
+    <TextBlock Text="⌃⌥Space    显示 / 隐藏窗口" Classes="muted" />
+    <TextBlock Text="⌃⌥C            复制当前验证码" Classes="muted" />
+    <TextBlock Text="⌘Enter       解析输入框（Windows 用 Ctrl）" Classes="muted" />
+    <TextBlock x:Name="HotkeyStatus" Foreground="#F5C985" FontSize="11" TextWrapping="Wrap" />
+    <TextBlock Text="MINT / 1.4.2" Classes="muted" Margin="0,24,0,4" />
+    <Button Content="退出应用" Click="Exit_Click" HorizontalAlignment="Left" Foreground="#F5C985" Margin="0,12" />
+   </StackPanel></ScrollViewer></Border>
+   <Grid x:Name="MiniPanel" Grid.RowSpan="3" IsVisible="False" RowDefinitions="28,*,13" Margin="14,9,10,11">
+    <Grid ColumnDefinitions="*,Auto" Background="Transparent" PointerPressed="Header_PointerPressed"><TextBlock x:Name="MiniSecret" Text="等待 2FA 密钥" FontFamily="Menlo, Consolas, monospace" FontSize="12" Classes="accent" VerticalAlignment="Center" /><StackPanel Grid.Column="1" Orientation="Horizontal"><Button x:Name="MiniPin" Classes="icon" Width="25" Content="♧" Click="Pin_Click" ToolTip.Tip="置顶" /><Button Classes="icon" Width="25" Content="↗" Click="Compact_Click" ToolTip.Tip="展开完整面板" /><Button Classes="icon" Width="25" Content="×" Click="Close_Click" ToolTip.Tip="关闭窗口" /></StackPanel></Grid>
+    <Grid Grid.Row="1" ColumnDefinitions="*,39"><Button x:Name="MiniCodeButton" Classes="copyText" Padding="0" Click="CopyCode_Click" IsEnabled="False" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" ToolTip.Tip="点击复制"><TextBlock x:Name="MiniCode" Text="— — —" FontFamily="Menlo, Consolas, monospace" FontSize="42" FontWeight="SemiBold" Foreground="#D8FFEB" /></Button><TextBlock x:Name="MiniCountdown" Grid.Column="1" Text="-- s" Classes="accent" FontSize="11" VerticalAlignment="Center" HorizontalAlignment="Center" /></Grid>
+    <Grid Grid.Row="2" ColumnDefinitions="*,Auto" Margin="0,1,4,0"><ProgressBar x:Name="MiniProgress" Height="2" Minimum="0" Maximum="30" Value="0" VerticalAlignment="Center" Margin="0,0,12,0" /><TextBlock x:Name="MiniHint" Grid.Column="1" Text="" Classes="muted" FontSize="9" VerticalAlignment="Center" /></Grid>
+   </Grid>
+  </Grid>
+ </Border>
+</Window>

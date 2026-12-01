@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>Mint</AssemblyName>
+    <RootNamespace>MintOtp.Desktop</RootNamespace>
+    <Version>1.4.2</Version>
+    <Product>Mint 验证码助手</Product>
+    <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
+    <ApplicationManifest Condition="$([MSBuild]::IsOSPlatform('Windows'))">..\MintOtp\app.manifest</ApplicationManifest>
+    <PublishTrimmed>false</PublishTrimmed>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\MintOtp.Core\MintOtp.Core.csproj" />
+    <Compile Include="..\MintOtp\Services\AppSettings.cs" Link="Shared\AppSettings.cs" />
+    <Compile Include="..\MintOtp\Services\SettingsStore.cs" Link="Shared\SettingsStore.cs" />
+    <PackageReference Include="Avalonia.Desktop" Version="11.3.23" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.23" />
+    <AvaloniaResource Include="Assets\**" />
+  </ItemGroup>
+</Project>

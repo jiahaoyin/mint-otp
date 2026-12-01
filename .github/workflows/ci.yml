@@ -1,0 +1,41 @@
+name: Build and verify
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Verify (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: 8.0.x
+      - name: Verify shared parser, TOTP and password generator
+        run: dotnet run --project tests/MintOtp.Core.Tests -c Release
+      - name: Build cross-platform desktop
+        run: dotnet build src/MintOtp.Desktop -c Release
+      - name: Verify rendered cross-platform interface
+        if: runner.os == 'Windows'
+        run: dotnet run --project tests/MintOtp.CrossPlatform.Tests -c Release
+      - name: Build Windows native desktop
+        if: runner.os == 'Windows'
+        run: dotnet build src/MintOtp -c Release

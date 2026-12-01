@@ -1,0 +1,22 @@
+* text=auto eol=lf
+
+*.cs text eol=lf
+*.csproj text eol=lf
+*.sln text eol=crlf
+*.xaml text eol=lf
+*.axaml text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.plist text eol=lf
+*.manifest text eol=lf
+*.ps1 text eol=lf
+*.sh text eol=lf
+*.mjs text eol=lf
+*.go text eol=lf
+go.mod text eol=lf
+go.sum text eol=lf
+
+*.png binary
+*.icns binary

@@ -1,0 +1,22 @@
+Mint - third party components
+
+This application reuses MintOtp.Core for all parsing and TOTP operations.
+
+Avalonia (11.3.23), AvaloniaUI contributors - MIT
+https://github.com/AvaloniaUI/Avalonia/blob/master/licence.md
+
+.NET runtime (8.0), .NET Foundation and contributors - MIT
+The .NET runtime's own ThirdPartyNotices.txt and LICENSE.txt are included
+alongside the runtime files under Contents/MacOS where supplied by its pack.
+https://github.com/dotnet/runtime/blob/main/LICENSE.TXT
+
+SkiaSharp, Microsoft - MIT; Skia, Google - BSD-style licenses
+https://github.com/mono/SkiaSharp/blob/main/LICENSE.md
+https://skia.googlesource.com/skia/+/main/LICENSE
+
+HarfBuzzSharp / HarfBuzz - MIT-style license
+https://github.com/harfbuzz/harfbuzz/blob/main/COPYING
+
+The DMG packaging tool uses github.com/leaanthony/dmg (MIT) and
+howett.net/plist (BSD-2-Clause). These are build tools, not part of the
+application executable. Their exact versions are pinned in scripts/dmg-pack.

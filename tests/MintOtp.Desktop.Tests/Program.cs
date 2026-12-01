@@ -1,0 +1,246 @@
+using System.Diagnostics;
+using System.IO;
+using System.Reflection;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using MintOtp;
+using MintOtp.Services;
+using MintOtp.Core;
+
+internal static class Program
+{
+    private const string Secret = "JBSWY3DPEHPK3PXP";
+    private static int _checks;
+
+    [STAThread]
+    public static int Main(string[] args)
+    {
+        if (args is ["--activate", var name])
+        {
+            using var secondary = new SingleInstanceService(Dispatcher.CurrentDispatcher, name);
+            if (secondary.IsPrimary) return 2;
+            secondary.RequestActivation();
+            return 0;
+        }
+
+        var app = new App();
+        app.InitializeComponent();
+        var startup = typeof(App).GetMethod("App_Startup", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        app.Startup -= (StartupEventHandler)Delegate.CreateDelegate(typeof(StartupEventHandler), app, startup);
+        // Use a dedicated test window, isolated preferences, and a unique instance channel.
+        // No real clipboard contents or persisted user preferences are read or modified.
+        app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        int result = 1;
+        app.Dispatcher.BeginInvoke(new Action(async () =>
+        {
+            MainWindow? window = null;
+            try
+            {
+                var settings = new AppSettings { MonitorClipboard = false, AutoShow = false, CloseToTray = true };
+                window = new MainWindow(settings);
+                app.MainWindow = window;
+                window.Show();
+                await Settle();
+                Invoke(window, "ParseInput", $"demo@example.com-password-{Secret}-note", false);
+                Check(VisibleFields(window).Any(f => f.Value == "demo@example.com"), "Single dash record reaches desktop");
+                Check(Find<Button>(window, "CodeDisplayButton").IsEnabled, "Code characters can be copied");
+                Check(window.FindName("CopyCodeButton") is null && window.FindName("CopyRandomPasswordButton") is null, "Separate copy buttons removed");
+                Check(Find<Button>(window, "CodeDisplayButton").Cursor == System.Windows.Input.Cursors.Hand &&
+                    (string)Find<Button>(window, "CodeDisplayButton").ToolTip == "点击复制", "Code has pointer and hover hint");
+                Check(VisibleFields(window).Any(f => f.Label == "密码" && f.Value == "password"), "Password is plaintext");
+                Check(VisibleFields(window).Any(f => f.Label == "2FA 密钥" && f.Value == Secret), "Full secret is plaintext");
+                Check(Find<StackPanel>(window, "FieldsList").Children.OfType<Grid>().Count() == 4, "Each extracted field has a row");
+                var fieldTargets = Find<StackPanel>(window, "FieldsList").Children.OfType<Grid>()
+                    .SelectMany(r => r.Children.OfType<StackPanel>()).SelectMany(r => r.Children.OfType<Button>()).ToArray();
+                Check(fieldTargets.Length == 4 && fieldTargets.All(b => b.Tag is ParsedField && b.IsEnabled && b.Content is TextBlock),
+                    "Each field copies by clicking its text");
+                string firstPassword = Find<TextBlock>(window, "RandomPasswordValue").Text;
+                Check(firstPassword.Length is >= 9 and <= 16 && firstPassword.All(RandomPasswordGenerator.Alphabet.Contains) &&
+                    firstPassword.Any(RandomPasswordGenerator.Symbols.Contains), "Email/password automatically generates 9-16 characters including symbols");
+                Check(Find<Button>(window, "RandomPasswordDisplayButton").IsEnabled &&
+                    Find<Button>(window, "RandomPasswordDisplayButton").Content == Find<TextBlock>(window, "RandomPasswordValue"),
+                    "Random password characters independently copyable");
+                Check(Find<Button>(window, "RandomPasswordDisplayButton").HorizontalContentAlignment == HorizontalAlignment.Center &&
+                    Find<TextBlock>(window, "RandomPasswordValue").TextAlignment == TextAlignment.Center, "Password alignment centered");
+                window.UpdateLayout();
+                var passwordTarget = Find<Button>(window, "RandomPasswordDisplayButton");
+                var passwordText = Find<TextBlock>(window, "RandomPasswordValue");
+                var passwordBounds = passwordText.TransformToAncestor(passwordTarget).TransformBounds(new Rect(passwordText.RenderSize));
+                Check(Math.Abs(passwordBounds.Left + passwordBounds.Width / 2 - passwordTarget.ActualWidth / 2) <= 1,
+                    "Rendered password midpoint matches hit area midpoint");
+                Invoke(window, "UpdateCode");
+                Check(Find<TextBlock>(window, "RandomPasswordValue").Text == firstPassword, "OTP timer does not regenerate password");
+                Invoke(window, "ParseInput", "123456", true);
+                Check(Find<TextBlock>(window, "RandomPasswordValue").Text == firstPassword &&
+                    Find<TextBlock>(window, "MiniSecretLabel").Text == "JBSW … 3PXP", "Plain numbers do not overwrite active code/password");
+                Invoke(window, "ParseInput", "您的验证码：123456", true);
+                Check(Find<TextBlock>(window, "RandomPasswordValue").Text == firstPassword, "SMS-style code ignored");
+                Capture(window, "plaintext-fields.png");
+                var fieldSnapshot = VisibleFields(window).Select(f => f.Value).ToArray();
+                window.Hide();
+                window.RestoreWindow();
+                await Settle();
+                Check(fieldSnapshot.SequenceEqual(VisibleFields(window).Select(f => f.Value)), "Restoring never masks plaintext");
+
+                Invoke(window, "ParseInput", $"hello@example.com-Pass!2026--字符A---{Secret}----backup@example.com-----字符B", false);
+                await Settle();
+                Check(VisibleFields(window).Count == 6, "Mixed dash input dynamically renders six fields");
+                Check(VisibleFields(window).Count(f => f.Label.StartsWith("邮箱")) == 2, "Both email addresses are extracted");
+                Check(VisibleFields(window).Any(f => f.Value == "字符A") && VisibleFields(window).Any(f => f.Value == "字符B"), "No extra character field is dropped");
+                Capture(window, "mixed-fields.png");
+                Invoke(window, "ParseInput", Secret, false);
+                Check(VisibleFields(window).Count == 1 && VisibleFields(window)[0].Value == Secret, "Standalone key replaces all stale rows");
+                Check(!Find<Button>(window, "RandomPasswordDisplayButton").IsEnabled, "Bare key does not generate password by default");
+                settings.GeneratePasswordForEvery2FA = true;
+                Invoke(window, "ParseInput", Secret, false);
+                Check(Find<TextBlock>(window, "RandomPasswordValue").Text.Length is >= 9 and <= 16, "Every-2FA option generates for bare key");
+                string barePassword = Find<TextBlock>(window, "RandomPasswordValue").Text;
+                Invoke(window, "ParseInput", Secret, false);
+                Check(Find<TextBlock>(window, "RandomPasswordValue").Text != barePassword, "New recognition regenerates password");
+                Invoke(window, "RegeneratePassword_Click", window, new RoutedEventArgs());
+                Check(Find<TextBlock>(window, "RandomPasswordValue").Text.Length is >= 9 and <= 16, "Manual regenerate works");
+                settings.GeneratePasswordForEvery2FA = false;
+                Invoke(window, "ParseInput", "hello@example.com-Pass!2026", true);
+                Check(Find<TextBlock>(window, "RandomPasswordValue").Text.Length is >= 9 and <= 16 &&
+                    !Find<Button>(window, "CodeDisplayButton").IsEnabled, "Email/password without 2FA generates password but no code");
+                Capture(window, "password-without-2fa.png");
+                Invoke(window, "ParseInput", $"a@example.com-first-{Secret}\nb@example.com-second-{Secret}", false);
+                string batchPassword = Find<TextBlock>(window, "RandomPasswordValue").Text;
+                var batchButtons = Find<StackPanel>(window, "AccountList").Children.OfType<Button>().ToArray();
+                batchButtons[1].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                string otherPassword = Find<TextBlock>(window, "RandomPasswordValue").Text;
+                Check(otherPassword != batchPassword && otherPassword.Length is >= 9 and <= 16, "Batch accounts have independent random passwords");
+                Find<StackPanel>(window, "AccountList").Children.OfType<Button>().First().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(Find<TextBlock>(window, "RandomPasswordValue").Text == batchPassword, "Switching back retains account password");
+                Invoke(window, "ParseInput", $"hello@example.com-Pass!-{Secret}-" + new string('中', 200), false);
+                await Settle();
+                var longRow = Find<StackPanel>(window, "FieldsList").Children.OfType<Grid>().Last();
+                var longText = (TextBlock)longRow.Children.OfType<StackPanel>().Single().Children.OfType<Button>().Single().Content;
+                Check(longText.Text.Length == 200 && longText.TextWrapping == TextWrapping.Wrap && longText.TextTrimming == TextTrimming.None, "Long contents wrap without truncation");
+                Invoke(window, "ParseInput", $"demo@example.com-password-{Secret}-note", false);
+                string heldPassword = Find<TextBlock>(window, "RandomPasswordValue").Text;
+                Capture(window, "random-password.png");
+
+                string channel = "MintOtp.Test." + Guid.NewGuid().ToString("N");
+                using (var primary = new SingleInstanceService(app.Dispatcher, channel))
+                {
+                    Check(primary.IsPrimary, "First process owns instance");
+                    primary.Listen(window.RestoreWindow);
+                    for (int i = 0; i < 12; i++)
+                    {
+                        window.Close();
+                        Check(!window.IsVisible, "Close hides to tray " + i);
+                        await ActivateFromChild(channel);
+                        await Settle();
+                        Check(window.IsVisible && window.Visibility == Visibility.Visible, "Relaunch restores WPF visibility " + i);
+                        Check(window.WindowState != WindowState.Minimized && Find<Button>(window, "CodeDisplayButton").IsVisible, "Restored code remains interactive " + i);
+                    }
+                    window.WindowState = WindowState.Minimized;
+                    await ActivateFromChild(channel);
+                    await Settle();
+                    Check(window.WindowState == WindowState.Normal && window.IsVisible, "Relaunch restores minimized window");
+                    Check(Find<TextBlock>(window, "RandomPasswordValue").Text == heldPassword, "Close/reopen keeps generated password stable");
+
+                    settings.CompactMode = true;
+                    Invoke(window, "ApplyCompact", true);
+                    await Settle();
+                    Check(window.Width == 304 && window.Height == 136, "Mini is 304 by 136 DIP");
+                    Check(Find<TextBlock>(window, "MiniSecretLabel").Text == "JBSW … 3PXP", "Mini shows secret head and tail");
+                    Check(Find<Grid>(window, "MiniPanel").IsVisible && !Find<ScrollViewer>(window, "MainScroll").IsVisible, "Mini excludes full panel");
+                    Check(Find<Button>(window, "MiniCopyButton").IsEnabled, "Mini copy is enabled");
+                    Capture(window, "mini-six-digits.png");
+                    window.Close();
+                    await ActivateFromChild(channel);
+                    await Settle();
+                    Check(window.IsVisible && Find<Grid>(window, "MiniPanel").IsVisible, "Mini restores after close and relaunch");
+                    Invoke(window, "ParseInput", $"otpauth://totp/demo?secret={Secret}&digits=8", false);
+                    await Settle();
+                    Check(Find<TextBlock>(window, "MiniCodeDisplay").Text.Replace(" ", "").Length == 8, "Eight digit mini code");
+                    AssertInside(Find<TextBlock>(window, "MiniCodeDisplay"), Find<Grid>(window, "MiniPanel"));
+                    Capture(window, "mini-eight-digits.png");
+
+                    Invoke(window, "ParseInput", "unrelated---password---invalid", true);
+                    Check(Find<TextBlock>(window, "MiniSecretLabel").Text == "JBSW … 3PXP", "Invalid automatic input keeps active secret");
+                    Invoke(window, "Clear_Click", window, new RoutedEventArgs());
+                    Check(!Find<Button>(window, "MiniCopyButton").IsEnabled && Find<TextBlock>(window, "MiniSecretLabel").Text == "等待 2FA 密钥", "Clear resets mini");
+                    Check(Find<StackPanel>(window, "FieldsList").Children.Count == 0, "Clear removes all plaintext rows");
+                    Check(!Find<Button>(window, "RandomPasswordDisplayButton").IsEnabled, "Clear also removes generated password");
+                    Capture(window, "mini-empty.png");
+                    settings.CompactMode = false;
+                    Invoke(window, "ApplyCompact", false);
+                    await Settle();
+                    Check(window.Width >= 400 && Find<ScrollViewer>(window, "MainScroll").IsVisible, "Expanded dimensions restored");
+                    Capture(window, "expanded.png");
+                }
+                using (var next = new SingleInstanceService(app.Dispatcher, channel))
+                    Check(next.IsPrimary, "Exit releases instance ownership");
+
+                string earlyChannel = "MintOtp.Test.Early." + Guid.NewGuid().ToString("N");
+                using (var primary = new SingleInstanceService(app.Dispatcher, earlyChannel))
+                {
+                    window.Close();
+                    await ActivateFromChild(earlyChannel);
+                    primary.Listen(window.RestoreWindow);
+                    await Settle();
+                    Check(window.IsVisible, "Activation during startup is not lost");
+                }
+                Console.WriteLine($"Desktop verification: {_checks} passed, 0 failed.");
+                result = 0;
+            }
+            catch (Exception ex) { Console.Error.WriteLine(ex); }
+            finally
+            {
+                if (window is not null) Invoke(window, "ExitApplication");
+                app.Shutdown();
+                app.Dispatcher.InvokeShutdown();
+            }
+        }));
+        // Start the dispatcher without running App's production startup handler.
+        Dispatcher.Run();
+        return result;
+    }
+
+    private static void Check(bool condition, string message)
+    {
+        if (!condition) throw new InvalidOperationException(message);
+        _checks++;
+    }
+    private static T Find<T>(MainWindow window, string name) where T : FrameworkElement => (T)window.FindName(name);
+    private static IReadOnlyList<ParsedField> VisibleFields(MainWindow window) =>
+        Find<StackPanel>(window, "FieldsList").Children.OfType<Grid>().Select(g => (ParsedField)g.DataContext).ToArray();
+    private static void Invoke(MainWindow window, string name, params object[] args) =>
+        typeof(MainWindow).GetMethod(name, BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, args);
+    private static async Task Settle()
+    {
+        await Task.Delay(100);
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+    }
+    private static async Task ActivateFromChild(string channel)
+    {
+        var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true };
+        start.ArgumentList.Add("--activate"); start.ArgumentList.Add(channel);
+        using var child = Process.Start(start)!;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await child.WaitForExitAsync(timeout.Token);
+        Check(child.ExitCode == 0, "Secondary process signals primary and exits");
+    }
+    private static void AssertInside(FrameworkElement element, FrameworkElement parent)
+    {
+        var position = element.TransformToAncestor(parent).Transform(new Point(0, 0));
+        Check(position.X >= 0 && position.Y >= 0 && position.X + element.ActualWidth <= parent.ActualWidth + 1 && position.Y + element.ActualHeight <= parent.ActualHeight + 1, "Mini digits fit without clipping");
+    }
+    private static void Capture(Window window, string name)
+    {
+        window.UpdateLayout();
+        var bitmap = new RenderTargetBitmap((int)window.ActualWidth, (int)window.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(window);
+        var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        string directory = Path.Combine(Environment.CurrentDirectory, "artifacts", "desktop-qa");
+        Directory.CreateDirectory(directory);
+        using var output = File.Create(Path.Combine(directory, name)); encoder.Save(output);
+    }
+}

@@ -1,0 +1,31 @@
+# Build outputs, packages, generated screenshots, local tools and release archives
+**/bin/
+**/obj/
+/artifacts/
+/dist/
+/TestResults/
+**/TestResults/
+*.nupkg
+*.snupkg
+*.log
+
+# Editors / operating systems
+.vs/
+.idea/
+.vscode/
+*.user
+*.suo
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Credentials and machine-local preferences must never enter source history
+.env
+.env.*
+!.env.example
+settings.json
+*.p12
+*.pfx
+*.pem
+*.key
+*.mobileprovision
