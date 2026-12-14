@@ -1,4 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0-windows</TargetFramework><UseWPF>true</UseWPF><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>
-  <ItemGroup><Compile Include="..\..\src\MintOtp\Services\ClipboardMonitor.cs" Link="ClipboardMonitor.cs" /></ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\..\src\MintOtp\Services\ClipboardMonitor.cs" Link="ClipboardMonitor.cs" />
+    <Compile Include="..\..\src\MintOtp\Services\AppLog.cs" Link="AppLog.cs" />
+  </ItemGroup>
 </Project>

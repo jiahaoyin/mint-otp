@@ -27,6 +27,7 @@ internal static class Program
             return 0;
         }
 
+        AppLog.Initialize("windows-ui-test", Path.Combine(Environment.CurrentDirectory, "artifacts", "desktop-qa", "diagnostics"));
         var app = new App();
         app.InitializeComponent();
         var startup = typeof(App).GetMethod("App_Startup", BindingFlags.Instance | BindingFlags.NonPublic)!;
@@ -41,11 +42,13 @@ internal static class Program
             try
             {
                 var settings = new AppSettings { MonitorClipboard = false, AutoShow = false, CloseToTray = true };
-                window = new MainWindow(settings);
+                var vault = new HistoryVault(Path.Combine(Environment.CurrentDirectory, "artifacts", "vault-ui", Guid.NewGuid().ToString("N")));
+                window = new MainWindow(settings, vault);
                 app.MainWindow = window;
                 window.Show();
                 await Settle();
                 Invoke(window, "ParseInput", $"demo@example.com-password-{Secret}-note", false);
+                Check(Find<Button>(window, "OpenLogsButton").IsEnabled, "Settings expose the log folder action");
                 Check(VisibleFields(window).Any(f => f.Value == "demo@example.com"), "Single dash record reaches desktop");
                 Check(Find<Button>(window, "CodeDisplayButton").IsEnabled, "Code characters can be copied");
                 Check(window.FindName("CopyCodeButton") is null && window.FindName("CopyRandomPasswordButton") is null, "Separate copy buttons removed");
@@ -198,6 +201,14 @@ internal static class Program
                     await Settle();
                     Check(window.IsVisible, "Activation during startup is not lost");
                 }
+                Invoke(window, "Settings_Click", window, new RoutedEventArgs());
+                await Settle();
+                Check(Find<TextBlock>(window, "LogStatusText").Text == "日志可读写 · 更新后保留", "Log archive write status is visible");
+                Capture(window, "settings-logs.png");
+                string diagnostics = string.Join("\n", Directory.GetFiles(AppLog.ArchiveDirectory, "*.log").Select(File.ReadAllText));
+                Check(diagnostics.Contains("input.parse_completed") && diagnostics.Contains("window.restoring"), "Normal UI operations produce persistent diagnostic records");
+                Check(!diagnostics.Contains(Secret) && !diagnostics.Contains("demo@example.com") && !diagnostics.Contains(heldPassword), "Diagnostics omit account, 2FA and generated password values");
+                await VerifyHistory(window, vault);
                 Console.WriteLine($"Desktop verification: {_checks} passed, 0 failed.");
                 result = 0;
             }
@@ -219,7 +230,56 @@ internal static class Program
         if (!condition) throw new InvalidOperationException(message);
         _checks++;
     }
-    private static T Find<T>(MainWindow window, string name) where T : FrameworkElement => (T)window.FindName(name);
+    private static T Find<T>(Window window, string name) where T : FrameworkElement => (T)window.FindName(name);
+
+    private static async Task VerifyHistory(MainWindow owner, HistoryVault vault)
+    {
+        const string passphrase = "Demo vault test phrase";
+        var copied = "";
+        var history = new HistoryWindow(vault, value => { copied = value; return Task.FromResult(true); }) { Owner = owner };
+        history.Show();
+        try
+        {
+            await Settle();
+            Capture(history, "history-setup.png");
+            Find<PasswordBox>(history, "PasswordInput").Password = passphrase;
+            Find<PasswordBox>(history, "NewPassword").Password = passphrase;
+            Click("Submit");
+            await WaitForChange(() => Find<Grid>(history, "Browser").IsVisible);
+            Click("LockButton");
+            Invoke(owner, "ParseInput", $"vault@example.com----DemoHistory!----{Secret}", true);
+            Find<PasswordBox>(history, "PasswordInput").Password = "Incorrect demo phrase";
+            Click("Submit");
+            await WaitForChange(() => Find<Button>(history, "Submit").IsEnabled);
+            Check(!Find<Grid>(history, "Browser").IsVisible, "Wrong password cannot show history");
+            Find<PasswordBox>(history, "PasswordInput").Password = passphrase;
+            Click("Submit");
+            await WaitForChange(() => Find<Grid>(history, "Browser").IsVisible);
+            var search = Find<TextBox>(history, "SearchInput");
+            var records = Find<ListBox>(history, "Records");
+            search.Text = "no such record";
+            Check(records.Items.Count == 0, "History search filters nonmatches");
+            search.Text = Secret;
+            Check(records.Items.Count == 1, "Full secret is searchable in history");
+            var copy = Find<StackPanel>(history, "DetailFields").Children.OfType<Button>()
+                .Single(button => ((TextBlock)button.Content).Text == "DemoHistory!");
+            copy.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(copied == "DemoHistory!", "History copy returns original field value");
+            search.Text = "vault@example.com";
+            await Settle();
+            Capture(history, "history-search.png");
+            Click("LockButton");
+            Check(records.Items.Count == 0 && search.Text.Length == 0, "Lock clears history controls");
+        }
+        finally { history.Close(); }
+        void Click(string name) => Find<Button>(history, name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    }
+
+    private static async Task WaitForChange(Func<bool> test)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        while (!test()) await Task.Delay(25, timeout.Token);
+    }
     private static IReadOnlyList<ParsedField> VisibleFields(MainWindow window) =>
         Find<StackPanel>(window, "FieldsList").Children.OfType<Grid>().Select(g => (ParsedField)g.DataContext).ToArray();
     private static void Invoke(MainWindow window, string name, params object[] args) =>

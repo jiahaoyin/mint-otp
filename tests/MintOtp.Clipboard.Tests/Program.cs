@@ -26,6 +26,7 @@ internal static class Program
             CloseClipboard();
             return 0;
         }
+        AppLog.Initialize("clipboard-contention-test", System.IO.Path.Combine(Environment.CurrentDirectory, "artifacts", "clipboard-qa", "diagnostics"));
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var window = new Window { Width = 220, Height = 100, ShowInTaskbar = false, Title = "Mint clipboard test" };
         int exit = 1;
@@ -124,6 +125,10 @@ internal static class Program
                 Check(await ClipboardAction(Clipboard.GetText) == "mint-identical-external", "New external copy with identical text is not cleared");
                 monitor.Dispose(); monitor = null;
                 Check(await ClipboardAction(Clipboard.GetText) == "mint-identical-external", "Native text persists without an OLE owner");
+                string diagnostics = string.Join("\n", System.IO.Directory.GetFiles(AppLog.ArchiveDirectory, "*.log").Select(System.IO.File.ReadAllText));
+                Check(diagnostics.Contains("clipboard.read_busy_retry"), "Detailed read retries are recorded with logging enabled");
+                Check(diagnostics.Contains("clipboard.write_succeeded"), "Successful recovery writes are recorded");
+                Check(!diagnostics.Contains("JBSWY3DPEHPK3PXP") && !diagnostics.Contains("mint-newest-click"), "Clipboard logging omits copied values");
                 Console.WriteLine($"Clipboard contention verification: {_checks} passed, 0 failed.");
                 exit = 0;
             }

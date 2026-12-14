@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Avalonia.Threading;
+using MintOtp.Services;
 
 namespace MintOtp.Desktop.Services;
 
@@ -30,11 +31,12 @@ public sealed class MacNative : IDisposable
         if (!OperatingSystem.IsMacOS()) return false;
         var eventType = new EventType { Class = 0x6b657962, Kind = 6 };
         int install = InstallEventHandler(GetApplicationEventTarget(), _handler, 1, ref eventType, 0, out _handlerRef);
-        if (install != 0) return false;
+        if (install != 0) { AppLog.Write("hotkeys.install_failed", new { code = install }); return false; }
         // Control + Option; no accessibility/input monitoring permission is required.
         uint modifiers = (1u << 12) | (1u << 11);
         int show = RegisterEventHotKey(49, modifiers, new HotKeyId { Signature = 0x4d494e54, Id = 1 }, GetApplicationEventTarget(), 0, out _showRef);
         int copy = RegisterEventHotKey(8, modifiers, new HotKeyId { Signature = 0x4d494e54, Id = 2 }, GetApplicationEventTarget(), 0, out _copyRef);
+        AppLog.Write("hotkeys.registered", new { showCode = show, copyCode = copy });
         return show == 0 && copy == 0;
     }
     private int OnHotkey(nint next, nint evt, nint data)

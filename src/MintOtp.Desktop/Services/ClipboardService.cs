@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Input.Platform;
 using Avalonia.Threading;
 using MintOtp.Core;
+using MintOtp.Services;
 
 namespace MintOtp.Desktop.Services;
 
@@ -14,6 +15,7 @@ public sealed class ClipboardService : IDisposable
     private long _version = -1, _ownVersion = -1;
     private string? _lastText, _ownText;
     private CancellationTokenSource? _clear;
+    private string? _lastReadError;
     public bool Enabled { get; set; } = true;
     public event Action<string, bool>? TextReceived;
     public event Action<string>? StatusChanged;
@@ -23,7 +25,11 @@ public sealed class ClipboardService : IDisposable
         _window = window;
         _timer.Tick += async (_, _) => { if (Enabled) await ReadAsync(false); };
     }
-    public void Start() => _timer.Start();
+    public void Start()
+    {
+        AppLog.Write("clipboard.monitor_started", new { enabled = Enabled, pollMilliseconds = _timer.Interval.TotalMilliseconds });
+        _timer.Start();
+    }
     public async Task ReadAsync(bool manual = true)
     {
         if (_disposed || _busy) return;
@@ -35,17 +41,24 @@ public sealed class ClipboardService : IDisposable
             long version = GetVersion();
             if (!manual && version >= 0 && (version == _version || version == _ownVersion)) return;
             string? text = await clipboard.TryGetTextAsync();
+            if (_lastReadError is { } previousError)
+            {
+                AppLog.Write("clipboard.read_recovered", new { previousError });
+                _lastReadError = null;
+            }
             if (_disposed || (!manual && !Enabled)) return;
             if (version >= 0 && GetVersion() != version) return;
             _version = version;
             if (string.IsNullOrWhiteSpace(text))
             {
                 _lastText = null;
+                if (manual) AppLog.Write("clipboard.read_empty", new { version });
                 if (manual) StatusChanged?.Invoke("剪贴板中没有可解析的文本");
                 return;
             }
             if (text.Length > ClipboardParser.MaximumInputBytes)
             {
+                AppLog.Write("clipboard.read_rejected", new { reason = "too-large", characters = text.Length, manual });
                 if (manual) StatusChanged?.Invoke("内容超过 128 KiB，请分批粘贴");
                 return;
             }
@@ -54,10 +67,19 @@ public sealed class ClipboardService : IDisposable
             // With a native generation number, a new generation is a fresh external
             // copy even when its text matches one we wrote earlier.
             if (!manual && version < 0 && (unchanged || text == _ownText)) return;
+            AppLog.Write("clipboard.read_succeeded", new { version, characters = text.Length, manual });
             TextReceived?.Invoke(text, manual);
         }
         catch (Exception ex) when (ex is ExternalException or InvalidOperationException or NotSupportedException)
-        { if (manual) StatusChanged?.Invoke("剪贴板暂时不可用，请重试"); }
+        {
+            string errorType = ex.GetType().FullName ?? ex.GetType().Name;
+            if (_lastReadError != errorType)
+            {
+                AppLog.Write("clipboard.read_failed", new { manual }, ex);
+                _lastReadError = errorType;
+            }
+            if (manual) StatusChanged?.Invoke("剪贴板暂时不可用，请重试");
+        }
         finally { _busy = false; }
     }
 
@@ -65,7 +87,7 @@ public sealed class ClipboardService : IDisposable
     {
         if (_disposed || string.IsNullOrEmpty(text)) return false;
         var clipboard = TopLevel.GetTopLevel(_window)?.Clipboard;
-        if (clipboard is null) return false;
+        if (clipboard is null) { AppLog.Write("clipboard.write_failed", new { reason = "clipboard-unavailable" }); return false; }
         try
         {
             _ownText = text;
@@ -79,10 +101,11 @@ public sealed class ClipboardService : IDisposable
                 _clear = new CancellationTokenSource();
                 _ = ClearLater(clipboard, text, _ownVersion, _clear.Token);
             }
+            AppLog.Write("clipboard.write_succeeded", new { clearAfter = clearAfter30Seconds });
             return true;
         }
         catch (Exception ex) when (ex is ExternalException or InvalidOperationException or NotSupportedException)
-        { return false; }
+        { AppLog.Write("clipboard.write_failed", error: ex); return false; }
     }
     private async Task ClearLater(IClipboard clipboard, string expected, long version, CancellationToken token)
     {
@@ -94,8 +117,12 @@ public sealed class ClipboardService : IDisposable
             if (version >= 0 && GetVersion() != version) return;
             await clipboard.ClearAsync();
             _ownVersion = _version = GetVersion();
+            AppLog.Write("clipboard.delayed_clear_succeeded");
         }
-        catch (Exception ex) when (ex is OperationCanceledException or ExternalException or InvalidOperationException or NotSupportedException) { }
+        catch (Exception ex) when (ex is OperationCanceledException or ExternalException or InvalidOperationException or NotSupportedException)
+        {
+            if (ex is not OperationCanceledException) AppLog.Write("clipboard.delayed_clear_failed", error: ex);
+        }
     }
     private static long GetVersion()
     {
@@ -107,6 +134,7 @@ public sealed class ClipboardService : IDisposable
     {
         _disposed = true; _timer.Stop(); _clear?.Cancel(); _clear?.Dispose();
         _lastText = _ownText = null;
+        AppLog.Write("clipboard.monitor_disposed");
     }
     [DllImport("user32.dll")] private static extern uint GetClipboardSequenceNumber();
 }

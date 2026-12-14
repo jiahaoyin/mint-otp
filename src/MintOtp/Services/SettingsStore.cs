@@ -15,13 +15,18 @@ public static class SettingsStore
         try
         {
             if (!File.Exists(SettingsPath) || new FileInfo(SettingsPath).Length > 16 * 1024)
+            {
+                AppLog.Write("settings.defaults_loaded");
                 return new AppSettings();
-            return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(SettingsPath))
-                ?? new AppSettings();
+            }
+            var settings = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(SettingsPath)) ?? new AppSettings();
+            AppLog.Write("settings.loaded", settings);
+            return settings;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException
             or System.Security.SecurityException or NotSupportedException)
         {
+            AppLog.Write("settings.load_failed", error: ex);
             return new AppSettings();
         }
     }
@@ -34,11 +39,13 @@ public static class SettingsStore
             // The DTO intentionally has no account, password, secret, or clipboard fields.
             File.WriteAllText(SettingsPath, JsonSerializer.Serialize(settings,
                 new JsonSerializerOptions { WriteIndented = true }));
+            AppLog.Write("settings.saved", settings);
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
             or System.Security.SecurityException or NotSupportedException)
         {
+            AppLog.Write("settings.save_failed", error: ex);
             return false;
         }
     }

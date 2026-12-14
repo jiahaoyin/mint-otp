@@ -37,6 +37,7 @@ public sealed class ClipboardMonitor : IDisposable
     {
         _window = window;
         _clearDelay = clearDelay ?? TimeSpan.FromSeconds(30);
+        AppLog.Write("clipboard.monitor_created", new { enabled = _enabled, clearAfter = _clearDelay.TotalSeconds });
         _readTimer = new DispatcherTimer(DispatcherPriority.Background, window.Dispatcher);
         _readTimer.Tick += OnReadTimer;
         _clearTimer = new DispatcherTimer(DispatcherPriority.Background, window.Dispatcher)
@@ -49,7 +50,10 @@ public sealed class ClipboardMonitor : IDisposable
         {
             uint sequence = GetClipboardSequenceNumber();
             if (_enabled && !_readTimer.IsEnabled && !_writing && sequence != _ownSequence && sequence != _lastReadSequence)
+            {
+                AppLog.Write("clipboard.recovery_detected", new { sequence });
                 ScheduleRead(false);
+            }
         };
         _recoveryTimer.Start();
         _window.SourceInitialized += OnSourceInitialized;
@@ -67,6 +71,7 @@ public sealed class ClipboardMonitor : IDisposable
         {
             if (_enabled == value) return;
             _enabled = value;
+            AppLog.Write("clipboard.monitor_state_changed", new { enabled = value });
             if (!value && !_manualRead)
                 _readTimer.Stop();
         }
@@ -75,6 +80,7 @@ public sealed class ClipboardMonitor : IDisposable
     public void ReadNow()
     {
         if (_disposed) return;
+        AppLog.Write("clipboard.manual_read_requested");
         ScheduleRead(manual: true);
     }
 
@@ -92,6 +98,7 @@ public sealed class ClipboardMonitor : IDisposable
         _manualRead = false;
         _clearTimer.Stop();
         _textToClear = null;
+        int retries = 0;
         try
         {
             for (int attempt = 0; attempt <= RetryDelays.Length; attempt++)
@@ -101,8 +108,15 @@ public sealed class ClipboardMonitor : IDisposable
                 string? text;
                 try { text = getText(); }
                 catch (Exception ex) when (ex is ArgumentException or FormatException or InvalidOperationException)
-                { return ClipboardCopyResult.Failed; }
-                if (string.IsNullOrEmpty(text) || text.Contains('\0')) return ClipboardCopyResult.Failed;
+                {
+                    AppLog.Write("clipboard.write_value_failed", new { code = ex.HResult }, ex);
+                    return ClipboardCopyResult.Failed;
+                }
+                if (string.IsNullOrEmpty(text) || text.Contains('\0'))
+                {
+                    AppLog.Write("clipboard.write_value_rejected", new { empty = string.IsNullOrEmpty(text), containsNull = text?.Contains('\0') == true });
+                    return ClipboardCopyResult.Failed;
+                }
                 var result = TryWriteText(text, expectedSequence);
                 if (result == ClipboardCopyResult.Success)
                 {
@@ -114,14 +128,25 @@ public sealed class ClipboardMonitor : IDisposable
                         _clearTimer.Interval = _clearDelay;
                         _clearTimer.Start();
                     }
+                    AppLog.Write("clipboard.write_succeeded", new { retries, clearAfter = clearAfter30Seconds });
                     return result;
                 }
-                if (result == ClipboardCopyResult.Superseded) return result;
+                if (result == ClipboardCopyResult.Superseded)
+                {
+                    AppLog.Write("clipboard.write_superseded", new { retries });
+                    return result;
+                }
+                retries++;
                 if (attempt < RetryDelays.Length) await Task.Delay(RetryDelays[attempt], cancellation.Token);
             }
+            AppLog.Write("clipboard.write_failed", new { retries });
             return ClipboardCopyResult.Failed;
         }
-        catch (OperationCanceledException) { return ClipboardCopyResult.Superseded; }
+        catch (OperationCanceledException)
+        {
+            AppLog.Write("clipboard.write_cancelled", new { retries });
+            return ClipboardCopyResult.Superseded;
+        }
         finally
         {
             if (ReferenceEquals(_copyCancellation, cancellation)) _copyCancellation = null;
@@ -174,7 +199,11 @@ public sealed class ClipboardMonitor : IDisposable
         _source = HwndSource.FromHwnd(_handle);
         _source?.AddHook(WindowProc);
         if (!AddClipboardFormatListener(_handle))
+        {
+            AppLog.Write("clipboard.listener_failed", new { code = Marshal.GetLastWin32Error() });
             StatusChanged?.Invoke(this, "剪贴板监听未能启动，仍可手动粘贴解析");
+        }
+        else AppLog.Write("clipboard.listener_started");
     }
 
     private nint WindowProc(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
@@ -210,13 +239,16 @@ public sealed class ClipboardMonitor : IDisposable
         {
             if (_readAttempt < RetryDelays.Length)
             {
-                _readTimer.Interval = TimeSpan.FromMilliseconds(RetryDelays[_readAttempt++]);
+                int delay = RetryDelays[_readAttempt++];
+                AppLog.Write("clipboard.read_busy_retry", new { attempt = _readAttempt, delayMilliseconds = delay, manual = _manualRead });
+                _readTimer.Interval = TimeSpan.FromMilliseconds(delay);
                 _readTimer.Start();
             }
-            else if (_manualRead)
+            else
             {
+                AppLog.Write("clipboard.read_busy_exhausted", new { attempts = _readAttempt, manual = _manualRead });
+                if (_manualRead) StatusChanged?.Invoke(this, "剪贴板仍被其他程序占用，后台会继续恢复监听");
                 _manualRead = false;
-                StatusChanged?.Invoke(this, "剪贴板仍被其他程序占用，后台会继续恢复监听");
             }
             return;
         }
@@ -225,13 +257,20 @@ public sealed class ClipboardMonitor : IDisposable
         _lastReadSequence = readSequence;
         if (result == ReadResult.TooLarge)
         {
+            AppLog.Write("clipboard.read_rejected", new { reason = "too-large", manual });
             if (manual) StatusChanged?.Invoke(this, "内容超过 128 KiB，请分批粘贴");
             return;
         }
         if (result == ReadResult.Text && !string.IsNullOrWhiteSpace(text))
+        {
+            AppLog.Write("clipboard.read_succeeded", new { sequence = readSequence, manual, characters = text!.Length });
             TextReceived?.Invoke(this, new ClipboardTextEventArgs(text!, manual));
+        }
         else if (manual)
+        {
+            AppLog.Write("clipboard.read_empty", new { sequence = readSequence });
             StatusChanged?.Invoke(this, "剪贴板里还没有可解析的文本");
+        }
     }
 
     private void OnClearTimer(object? sender, EventArgs e)
@@ -244,17 +283,22 @@ public sealed class ClipboardMonitor : IDisposable
         // Read, compare and clear while holding the same clipboard lock, so a copy from
         // another app cannot slip between the comparison and EmptyClipboard.
         if (!OpenClipboard(_handle)) return;
+        bool cleared = false;
         try
         {
             if (_clearSequence != GetClipboardSequenceNumber()) return;
             if (ReadUnicodeTextWhileOpen(out var text) != ReadResult.Text || text != expected) return;
             if (EmptyClipboard())
+            {
                 _ownSequence = GetClipboardSequenceNumber();
+                cleared = true;
+            }
         }
         finally
         {
             CloseClipboard();
         }
+        if (cleared) AppLog.Write("clipboard.delayed_clear_succeeded");
     }
 
     private ReadResult TryReadUnicodeText(out string? text, out uint sequence)
@@ -296,6 +340,7 @@ public sealed class ClipboardMonitor : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        AppLog.Write("clipboard.monitor_disposed");
         _window.SourceInitialized -= OnSourceInitialized;
         _readTimer.Stop();
         _readTimer.Tick -= OnReadTimer;

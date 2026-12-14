@@ -8,5 +8,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/MintOtp.Core/MintOtp.Core.csproj" />
+    <Compile Include="../../src/MintOtp/Services/AppLog.cs" Link="AppLog.cs" />
   </ItemGroup>
 </Project>

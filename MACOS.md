@@ -1,8 +1,8 @@
 # Mint for macOS · Apple Silicon
 
-打包输出为 `dist/macOS/Mint-1.4.3-AppleSilicon.dmg`。最低 macOS 11，面向 Apple M 系列芯片。DMG 内含 `Mint.app` 与 `/Applications` 拖放安装链接，自带 .NET 运行环境。
+打包输出为 `dist/macOS/Mint-1.5.0-AppleSilicon.dmg`。最低 macOS 11，面向 Apple M 系列芯片。DMG 内含 `Mint.app` 与 `/Applications` 拖放安装链接，自带 .NET 运行环境。
 
-1.4.3 使用卡通锁图标。mini 窗口将验证码和随机密码居中排列，两行都能点击复制。
+诊断日志保存在 `~/Library/Logs/MintOtp`，启用后的加密历史保存在 `~/Library/Application Support/MintOtp/Vault`。这两个位置独立于 `Mint.app`，替换应用会保留已有记录。通过设置打开日志文件夹或解锁加密历史。
 
 识别有效 2FA 时自动生成 9～16 位随机密码，包含数字、大小写字母和常用英文符号，并剔除相似字符。主面板的刷新图标可以手动换一组。
 

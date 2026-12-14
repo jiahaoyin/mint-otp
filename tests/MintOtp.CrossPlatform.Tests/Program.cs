@@ -6,8 +6,10 @@ using Avalonia.Input.Platform;
 using Avalonia.Media;
 using Avalonia.Threading;
 using MintOtp.Desktop;
+using MintOtp.Core;
 using MintOtp.Services;
 
+AppLog.Initialize("avalonia-ui-test", Path.Combine(Environment.CurrentDirectory, "artifacts", "cross-platform-qa", "diagnostics"));
 AppBuilder.Configure<App>().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).UseSkia().SetupWithoutStarting();
 int checks = 0, exitCode = 1;
 using var stop = new CancellationTokenSource();
@@ -17,7 +19,8 @@ Dispatcher.UIThread.Post(async () =>
     try
     {
         var settings = new AppSettings { MonitorClipboard = false, AutoShow = false, CloseToTray = true };
-        window = new MainWindow(settings);
+        var vault = new HistoryVault(Path.Combine(Environment.CurrentDirectory, "artifacts", "vault-ui", Guid.NewGuid().ToString("N")));
+        window = new MainWindow(settings, vault);
         window.Show();
         await Task.Delay(100);
         Check(window.ParseText("hello@example.com-Pass!2026--字符A---JBSWY3DPEHPK3PXP----backup@example.com-----字符B"), "Parse shared source");
@@ -83,6 +86,47 @@ Dispatcher.UIThread.Post(async () =>
         Check(lastText.TextWrapping == TextWrapping.Wrap && lastText.TextTrimming == TextTrimming.None, "Long fields wrap");
         window.ParseText("a@example.com-pw-JBSWY3DPEHPK3PXP\nb@example.com-pw-GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ");
         Check(window.FindControl<StackPanel>("AccountList")!.Children.Count == 2, "Batch list");
+        Check(window.FindControl<Button>("OpenLogsButton")!.IsEnabled, "Settings expose the log folder action");
+        window.FindControl<Border>("SettingsPanel")!.IsVisible = true;
+        await Task.Delay(50);
+        window.FindControl<Button>("OpenLogsButton")!.BringIntoView();
+        await Capture(window, "mac-layout-settings-logs.png");
+        Check(window.FindControl<TextBlock>("LogStatusText")!.Text == "日志可读写 · 更新后保留", "Cross-platform log archive is writable");
+        string diagnostics = string.Join("\n", Directory.GetFiles(AppLog.ArchiveDirectory, "*.log").Select(File.ReadAllText));
+        Check(diagnostics.Contains("input.parse_completed") && diagnostics.Contains("clipboard.copy_completed"), "Cross-platform operations produce persistent logs");
+        Check(!diagnostics.Contains("JBSWY3DPEHPK3PXP") && !diagnostics.Contains("Pass!2026") && !diagnostics.Contains(password!), "Cross-platform logs omit all sensitive values");
+        const string passphrase = "Demo vault test phrase";
+        string copied = "";
+        var history = new HistoryWindow(vault, value => { copied = value; return Task.FromResult(true); });
+        history.Show();
+        try
+        {
+            await Capture(history, "mac-history-setup.png");
+            history.FindControl<TextBox>("PasswordInput")!.Text = passphrase;
+            history.FindControl<TextBox>("NewPassword")!.Text = passphrase;
+            Click("Submit");
+            await WaitForChange(() => history.FindControl<Grid>("Browser")!.IsVisible);
+            Click("LockButton");
+            window.ParseText("vault@example.com----DemoHistory!----JBSWY3DPEHPK3PXP", automatic: true);
+            history.FindControl<TextBox>("PasswordInput")!.Text = passphrase;
+            Click("Submit");
+            await WaitForChange(() => history.FindControl<Grid>("Browser")!.IsVisible);
+            var search = history.FindControl<TextBox>("SearchInput")!;
+            var records = history.FindControl<ListBox>("Records")!;
+            search.Text = "DemoHistory!";
+            await Task.Delay(100);
+            Check(records.Items.Count == 1, "History search finds the complete credential record");
+            var copy = history.FindControl<StackPanel>("DetailFields")!.Children.OfType<Button>()
+                .Single(button => ((TextBlock)button.Content!).Text == "JBSWY3DPEHPK3PXP");
+            copy.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            Check(copied == "JBSWY3DPEHPK3PXP", "History copies the full 2FA secret");
+            search.Text = "vault@example.com";
+            await Capture(history, "mac-history-search.png");
+            Click("LockButton");
+            Check(records.Items.Count == 0 && string.IsNullOrEmpty(search.Text), "Locked history removes decrypted controls");
+        }
+        finally { history.Close(); }
+        void Click(string name) => history.FindControl<Button>(name)!.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         Console.WriteLine($"Cross-platform verification: {checks} passed, 0 failed.");
         exitCode = 0;
     }
@@ -93,7 +137,13 @@ Dispatcher.UIThread.Post(async () =>
 Dispatcher.UIThread.MainLoop(stop.Token);
 return exitCode;
 
-static async Task Capture(MainWindow window, string filename)
+static async Task WaitForChange(Func<bool> test)
+{
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+    while (!test()) await Task.Delay(25, timeout.Token);
+}
+
+static async Task Capture(Window window, string filename)
 {
     await Task.Delay(120);
     window.UpdateLayout();

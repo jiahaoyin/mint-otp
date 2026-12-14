@@ -46,13 +46,17 @@
     <ToggleSwitch x:Name="SettingAutoCopy" Content="识别后复制验证码" />
     <ToggleSwitch x:Name="SettingCloseToTray" Content="关闭到菜单栏" />
     <ToggleSwitch x:Name="SettingClear" Content="30 秒后清理复制内容" ToolTip.Tip="仅清理本工具写入且未被替换的内容" />
+    <TextBlock Text="运行日志" Classes="accent" FontSize="11" Margin="0,12,0,0" />
+    <Button x:Name="OpenHistoryButton" Content="加密历史" Click="OpenHistory_Click" HorizontalAlignment="Left" />
+    <Button x:Name="OpenLogsButton" Content="打开日志文件夹" Click="OpenLogs_Click" HorizontalAlignment="Left" AutomationProperties.Name="打开诊断日志文件夹" />
+    <TextBlock x:Name="LogStatusText" Classes="muted" FontSize="11" TextWrapping="Wrap" />
     <Border Height="1" Background="#303B41" Margin="0,8" />
     <TextBlock Text="快捷键" FontWeight="SemiBold" Margin="0,8" />
     <TextBlock Text="⌃⌥Space    显示 / 隐藏窗口" Classes="muted" />
     <TextBlock Text="⌃⌥C            复制当前验证码" Classes="muted" />
     <TextBlock Text="⌘Enter       解析输入框（Windows 用 Ctrl）" Classes="muted" />
     <TextBlock x:Name="HotkeyStatus" Foreground="#F5C985" FontSize="11" TextWrapping="Wrap" />
-    <TextBlock Text="MINT / 1.4.3" Classes="muted" Margin="0,24,0,4" />
+    <TextBlock Text="MINT / 1.5.0" Classes="muted" Margin="0,24,0,4" />
     <Button Content="退出应用" Click="Exit_Click" HorizontalAlignment="Left" Foreground="#F5C985" Margin="0,12" />
    </StackPanel></ScrollViewer></Border>
    <Grid x:Name="MiniPanel" Grid.RowSpan="3" IsVisible="False" RowDefinitions="28,*,34,20" Margin="12,9,12,11">

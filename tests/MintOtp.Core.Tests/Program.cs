@@ -395,6 +395,8 @@ Test("Numeric credential without 2FA does not generate a password", () =>
     True(RandomPasswordGenerator.OnRecognition(row).GeneratedPassword is null);
 });
 
-Console.WriteLine($"Core verification: {passed} passed, {failures.Count} failed.");
+DiagnosticLogChecks.Run(Test);
+HistoryVaultChecks.Run(Test);
+Console.WriteLine($"Core and diagnostic verification: {passed} passed, {failures.Count} failed.");
 foreach (string failure in failures) Console.Error.WriteLine(failure);
 return failures.Count == 0 ? 0 : 1;

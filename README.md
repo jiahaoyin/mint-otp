@@ -2,7 +2,7 @@
 
 Windows / macOS Apple Silicon 剪贴板 2FA 助手。复制密钥，即可查看动态验证码、提取账号字段、生成随机密码。支持窗口置顶和 mini 悬浮模式，所有处理在本机完成，无需账号登录。
 
-Windows 与 macOS Apple 芯片当前版本为 **1.4.3**。识别有效 2FA 时自动生成随机密码。mini 窗口可直接点击验证码或密码复制。
+Windows 与 macOS Apple 芯片当前版本为 **1.5.0**。设置中的「加密历史」可以保存并搜索完整 2FA 密钥、账号和密码。运行诊断日志跨版本保留。
 
 ![Windows 主界面，使用公开演示数据](docs/images/windows-main.png)
 
@@ -28,7 +28,7 @@ Windows 便携版与轻量版：
 ./scripts/package-windows.ps1
 ```
 
-输出至 `dist/1.4.3/便携版/MintOtp.exe` 和 `dist/1.4.3/轻量版/MintOtp.exe`。便携版自带运行环境，轻量版需要 .NET 8 Desktop Runtime x64。使用 Windows 10/11 x64，升级前先从托盘菜单退出旧版。
+输出至 `dist/1.5.0/便携版/MintOtp.exe` 和 `dist/1.5.0/轻量版/MintOtp.exe`。便携版自带运行环境，轻量版需要 .NET 8 Desktop Runtime x64。使用 Windows 10/11 x64，升级前先从托盘菜单退出旧版。
 
 Apple Silicon Mac：
 
@@ -36,7 +36,7 @@ Apple Silicon Mac：
 bash scripts/package-macos.sh
 ```
 
-生成 `dist/macOS/Mint-1.4.3-AppleSilicon.dmg`，打开后把 Mint 拖到 Applications。安装包自带运行环境。Mac 入口与 Windows 共用 `MintOtp.Core`。完整构建方式、签名和实机验证见 [MACOS.md](MACOS.md)。
+生成 `dist/macOS/Mint-1.5.0-AppleSilicon.dmg`，打开后把 Mint 拖到 Applications。安装包自带运行环境。Mac 入口与 Windows 共用 `MintOtp.Core`。完整构建方式、签名和实机验证见 [MACOS.md](MACOS.md)。
 
 完整目录、测试和改动约定见 [CONTRIBUTING.md](CONTRIBUTING.md)，版本记录见 [CHANGELOG.md](CHANGELOG.md)。
 
@@ -84,9 +84,25 @@ demo2@example.com----another-password---GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ
 
 设置包括置顶、剪贴板监听、检测后显示窗口、检测后自动复制验证码、关闭收至托盘、复制 30 秒后清理剪贴板。默认不自动复制、不自动清理。清理仅针对本工具写入且之后没有被改动的那次内容。
 
+## 加密历史
+
+打开「设置 → 加密历史」，设置至少 12 个字符的专属密码。启用后，Mint 加密保存新识别的有效 2FA 或邮箱加密码记录。每条记录可按账号、密码、密钥、其他字段或日期查找。选中后可点击任意字段或原始记录复制。
+
+关闭历史窗口、按 Esc 或闲置五分钟会锁定历史。锁定期间仍可保存新记录。点「暂停记录」可停写并保留旧记录。修改密码会保留历史。忘记密码将无法解锁已有数据，启用前的复制数据无法补录。
+
+Windows 数据在 `%LOCALAPPDATA%\MintOtp\Vault`，macOS 数据在 `~/Library/Application Support/MintOtp/Vault`。同一用户覆盖安装时保留历史。完整历史使用本机加密文件存储，普通诊断日志只记录运行事件。
+
+## 诊断日志
+
+日志默认开启，在设置里点“打开日志文件夹”即可用文本编辑器读取。Windows 会将每条记录写入 EXE 同级 `logs/`，同时追加到 `%LOCALAPPDATA%\MintOtp\Logs` 固定存档。应用所在位置不可写时，继续使用固定存档。macOS 使用 `~/Library/Logs/MintOtp`，独立于 `Mint.app`，通过 Finder 替换应用仍可读取旧日志。设置页显示写入状态，悬停可查看固定存档路径。
+
+记录包括本地时间及 UTC 偏移、版本、进程、会话、事件顺序、剪贴板重试、识别数量与字段类型、复制结果、窗口恢复、设置变更和异常类型/调用位置。每个文件按天和会话命名为 `mint-YYYY-MM-DD-进程-会话.log`，每行是一条 UTF-8 JSON。逐条追加并刷盘，程序运行时可读取，不会按版本清空或自动删除历史日志。
+
+完整输入通过 HMAC-SHA256 生成匿名指纹，同一台电脑、同一输入在升级后仍可关联。指纹密钥单独保存在用户应用数据目录的 `log-fingerprint.key`，日志只记录指纹和字段类型/长度。邮箱、原密码、随机密码、验证码和 2FA 密钥均不写入日志，异常消息也不直接落盘。排查问题时可提供对应日期的 `.log` 文件。磁盘空间不足或目录权限异常时，设置页会提示写入状态。
+
 ## 数据与兼容性
 
-核心解析和验证码生成完全在本机执行，程序无网络请求。账号、密码、密钥、其他参数不写入文件，不保存历史，退出应用后不恢复。偏好单独存于 `%LOCALAPPDATA%\MintOtp\settings.json`，不含账号资料。剪贴板中的内容仍由 Windows 及用户自行启用的剪贴板历史/云同步功能管理。
+核心解析和验证码生成完全在本机执行，程序无网络请求。默认仅在当前会话展示账号资料。启用加密历史后，匹配的原始记录与字段仅存入加密文件。偏好不含账号资料。系统的剪贴板历史和同步功能由操作系统管理。
 
 TOTP 依赖系统时间；若网站判定验证码错误，请先检查 Windows 时间。HOTP 计数器模式不支持，遇到时会明确提示；二维码图片识别不在此版本范围，可直接粘贴二维码对应的 otpauth 链接。单次输入上限 128 KiB / 1000 行。
 

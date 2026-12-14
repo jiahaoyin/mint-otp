@@ -15,6 +15,7 @@ namespace MintOtp.Desktop;
 public partial class MainWindow : Window
 {
     private readonly AppSettings _settings;
+    private readonly HistoryVault? _history;
     private readonly DispatcherTimer _clock = new() { Interval = TimeSpan.FromMilliseconds(150) };
     private readonly DispatcherTimer _statusTimer = new() { Interval = TimeSpan.FromSeconds(4) };
     private ClipboardService? _clipboard;
@@ -25,16 +26,19 @@ public partial class MainWindow : Window
     private long _lastSecond = -1;
     private double _expandedWidth = 420, _expandedHeight = 650;
     private string? _standalonePassword;
+    private string? _currentFingerprint;
     private static readonly IBrush Accent = Brush.Parse("#9DF4CF"), Muted = Brush.Parse("#A5B6BC"), Warn = Brush.Parse("#F5C985");
     public IReadOnlyList<ParsedField> DisplayedFields => _current?.Fields ?? Array.Empty<ParsedField>();
     public string DisplayedCode => CodeDisplay.Text ?? "";
     public bool IsCompact => _settings.CompactMode;
 
-    public MainWindow() : this(SettingsStore.Load()) { }
-    public MainWindow(AppSettings settings)
+    public MainWindow() : this(SettingsStore.Load(), HistoryStorage.ForCurrentUser()) { }
+    public MainWindow(AppSettings settings) : this(settings, null) { }
+    public MainWindow(AppSettings settings, HistoryVault? history)
     {
         InitializeComponent();
         _settings = settings;
+        _history = history;
         using var icon = AssetLoader.Open(new Uri("avares://Mint/Assets/Mint.png"));
         Icon = new WindowIcon(icon);
         Topmost = _settings.AlwaysOnTop;
@@ -48,6 +52,7 @@ public partial class MainWindow : Window
         Closing += OnClosing;
         if (_settings.CompactMode) ApplyCompact(true);
         UpdatePin();
+        AppLog.Write("window.created", new { compact = _settings.CompactMode, topmost = _settings.AlwaysOnTop });
     }
 
     private void OnOpened(object? sender, EventArgs args)
@@ -67,11 +72,24 @@ public partial class MainWindow : Window
         if (Environment.GetCommandLineArgs().Contains("--demo"))
             ParseText("hello@example.com-MintDemo2026!--JBSWY3DPEHPK3PXP----backup@example.com-区域：US-备用字符ABC");
         else if (_settings.MonitorClipboard) _ = _clipboard.ReadAsync();
+        LogStatusText.Text = AppLog.StorageStatus;
+        ToolTip.SetTip(LogStatusText, AppLog.ArchiveDirectory);
+        if (!AppLog.CanWrite) SetStatus(AppLog.StorageStatus, true);
     }
 
     public bool ParseText(string text, bool automatic = false)
     {
         var result = ClipboardParser.Parse(text);
+        string? fingerprint = result.IsRecognized && text.Length <= ClipboardParser.MaximumInputBytes ? AppLog.Fingerprint(text) : null;
+        AppLog.Write(result.IsRecognized ? "input.parse_completed" : "input.parse_rejected", new
+        {
+            automatic, characters = text.Length, lines = 1 + text.Count(character => character == '\n'),
+            recognized = result.IsRecognized, accounts = result.Accounts.Count,
+            accountsWithOtp = result.Accounts.Count(account => account.Otp is not null),
+            extractedFields = result.Accounts.Sum(account => account.Fields.Count),
+            errorPresent = result.Error is not null, fingerprint,
+            separators = text.Count(character => character == '-'), hasMarkup = text.Contains("](", StringComparison.Ordinal)
+        });
         if (!result.IsRecognized || result.Accounts.Count == 0)
         {
             if (!automatic) SetStatus(result.Error ?? "未识别到有效 2FA", true);
@@ -79,14 +97,22 @@ public partial class MainWindow : Window
         }
         var selected = result.Accounts.FirstOrDefault(a => a.Otp is not null);
         selected ??= result.Accounts.FirstOrDefault(a => a.HasEmailAndPassword);
-        if (automatic && selected is null) return false;
+        if (automatic && selected is null)
+        {
+            AppLog.Write("input.ignored", new { reason = "no-2fa-or-email-password", automatic, fingerprint });
+            return false;
+        }
+        bool historySaved = HistoryStorage.Capture(_history, result, automatic);
         _accounts = result.Accounts.Select(RandomPasswordGenerator.OnRecognition).ToArray();
         int index = selected is null ? 0 : result.Accounts.ToList().IndexOf(selected);
+        _currentFingerprint = fingerprint;
+        AppLog.Write("input.displayed", new { accounts = _accounts.Count, selectedIndex = index, generatedPasswords = _accounts.Count(account => account.GeneratedPassword is not null), fingerprint });
         BatchTab.Content = $"账号 · {_accounts.Count}";
         SelectAccount(_accounts[index]);
         BuildAccounts();
         if (!automatic) InputText.Clear();
         SetStatus(_accounts.Count > 1 ? $"已识别 {_accounts.Count} 个账号" : "已识别");
+        if (!historySaved) SetStatus("已识别，写入加密历史失败", true);
         if (automatic && _settings.AutoShow) RestoreWindow(false);
         if (automatic && _settings.AutoCopy) CopyCurrentCode();
         return true;
@@ -95,6 +121,13 @@ public partial class MainWindow : Window
     private void SelectAccount(ParsedAccount account)
     {
         _current = account; _lastSecond = -1;
+        AppLog.Write("account.selected", new
+        {
+            fingerprint = _currentFingerprint, accountIndex = _accounts.ToList().IndexOf(account), hasOtp = account.Otp is not null,
+            digits = account.Otp?.Digits, period = account.Otp?.Period, warningPresent = account.Warning is not null,
+            fields = account.Fields.Select(field => new { kind = AppLog.FieldKind(field.Label), length = field.Value.Length }).ToArray(),
+            hasGeneratedPassword = account.GeneratedPassword is not null
+        });
         UpdateRandomPassword();
         ProfileLabel.Text = account.Account.Length > 0 ? account.Account : account.Otp?.Label is { Length: > 0 } label ? label : "来自剪贴板的 2FA";
         AlgorithmLabel.Text = account.Otp?.Algorithm ?? "OTP";
@@ -182,7 +215,11 @@ public partial class MainWindow : Window
     }
     public async Task<bool> CopyValueAsync(string value, string label)
     {
+        string kind = AppLog.FieldKind(label);
+        string request = Guid.NewGuid().ToString("N");
+        AppLog.Write("clipboard.copy_requested", new { kind, request, fingerprint = _currentFingerprint });
         bool copied = _clipboard is not null && await _clipboard.CopyAsync(value, _settings.ClearClipboardAfter30Seconds);
+        AppLog.Write("clipboard.copy_completed", new { kind, request, copied, clearAfter = _settings.ClearClipboardAfter30Seconds });
         SetStatus(copied ? $"✓ 已复制{label}" : "剪贴板暂时不可用，请重试", !copied);
         return copied;
     }
@@ -200,6 +237,7 @@ public partial class MainWindow : Window
     public void RestoreWindow(bool activate = true)
     {
         if (_disposed) return;
+        AppLog.Write("window.restoring", new { activate, visible = IsVisible, state = WindowState.ToString(), compact = _settings.CompactMode });
         ShowActivated = activate;
         if (!IsVisible) Show();
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
@@ -210,6 +248,7 @@ public partial class MainWindow : Window
     public void ToggleCompact() { _settings.CompactMode = !_settings.CompactMode; ApplyCompact(_settings.CompactMode); SaveSettings(); }
     public void ApplyCompact(bool compact)
     {
+        AppLog.Write("window.mode_changed", new { compact });
         SettingsPanel.IsVisible = false;
         StandardHeader.IsVisible = MainScroll.IsVisible = StandardFooter.IsVisible = !compact;
         MiniPanel.IsVisible = compact;
@@ -238,6 +277,7 @@ public partial class MainWindow : Window
     private void UpdateMonitor()
     {
         if (_clipboard is not null) _clipboard.Enabled = _settings.MonitorClipboard;
+        AppLog.Write("clipboard.monitor_state", new { enabled = _settings.MonitorClipboard });
         MonitorDot.Fill = _settings.MonitorClipboard ? Accent : Warn;
         MonitorLabel.Text = _settings.MonitorClipboard ? "监听中" : "已暂停";
         MonitorButton.Content = _settings.MonitorClipboard ? "暂停" : "继续";
@@ -261,13 +301,15 @@ public partial class MainWindow : Window
     private void SaveSettings() { if (!SettingsStore.Save(_settings)) SetStatus("偏好本次生效，但未能保存", true); }
     private void OnClosing(object? sender, WindowClosingEventArgs args)
     {
+        AppLog.Write("window.closing", new { disposed = _disposed, closeToTray = _settings.CloseToTray, reason = args.CloseReason.ToString() });
         if (!_disposed && _settings.CloseToTray && args.CloseReason == WindowCloseReason.WindowClosing) { args.Cancel = true; Hide(); }
     }
     public void DisposeServices()
     {
         if (_disposed) return;
+        AppLog.Write("window.services_disposing");
         _disposed = true; _clock.Stop(); _statusTimer.Stop(); _clipboard?.Dispose(); _native?.Dispose();
-        _current = null; _accounts = Array.Empty<ParsedAccount>(); FieldsList.Children.Clear(); AccountList.Children.Clear(); InputText.Clear();
+        _current = null; _currentFingerprint = null; _accounts = Array.Empty<ParsedAccount>(); FieldsList.Children.Clear(); AccountList.Children.Clear(); InputText.Clear();
     }
     private void OnKeyDown(object? sender, KeyEventArgs args)
     {
@@ -283,7 +325,24 @@ public partial class MainWindow : Window
     }
     private void Compact_Click(object? sender, RoutedEventArgs args) => ToggleCompact();
     private void Pin_Click(object? sender, RoutedEventArgs args) { Topmost = !Topmost; _settings.AlwaysOnTop = Topmost; SyncSettings(); UpdatePin(); SaveSettings(); }
-    private void Settings_Click(object? sender, RoutedEventArgs args) => SettingsPanel.IsVisible = !SettingsPanel.IsVisible;
+    private void Settings_Click(object? sender, RoutedEventArgs args)
+    {
+        SettingsPanel.IsVisible = !SettingsPanel.IsVisible;
+        AppLog.Write("settings.panel_toggled", new { visible = SettingsPanel.IsVisible });
+        LogStatusText.Text = AppLog.StorageStatus;
+    }
+    private void OpenLogs_Click(object? sender, RoutedEventArgs args)
+    {
+        if (!AppLog.OpenDirectory()) SetStatus("日志暂不可用，请检查应用数据目录权限。", true);
+    }
+    private async void OpenHistory_Click(object? sender, RoutedEventArgs args)
+    {
+        if (_history is null) return;
+        var window = new HistoryWindow(_history, async value => _clipboard is not null &&
+            await _clipboard.CopyAsync(value, _settings.ClearClipboardAfter30Seconds))
+        { Topmost = Topmost };
+        await window.ShowDialog(this);
+    }
     private void Minimize_Click(object? sender, RoutedEventArgs args) => WindowState = WindowState.Minimized;
     private void Close_Click(object? sender, RoutedEventArgs args) => Close();
     private void Exit_Click(object? sender, RoutedEventArgs args) { if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop) desktop.Shutdown(); }
@@ -302,6 +361,7 @@ public partial class MainWindow : Window
     private void RegeneratePassword_Click(object? sender, RoutedEventArgs args)
     {
         string value = RandomPasswordGenerator.Generate();
+        AppLog.Write("password.regenerated", new { length = value.Length, standalone = _current is null });
         if (_current is not null)
         {
             var accounts = _accounts.ToArray(); int index = Array.IndexOf(accounts, _current);
@@ -319,7 +379,9 @@ public partial class MainWindow : Window
     }
     public void ClearSession()
     {
+        AppLog.Write("session.cleared", new { accounts = _accounts.Count });
         _accounts = Array.Empty<ParsedAccount>(); _current = null; _lastSecond = -1;
+        _currentFingerprint = null;
         _standalonePassword = null; UpdateRandomPassword();
         FieldsList.Children.Clear(); AccountList.Children.Clear(); InputText.Clear(); BatchTab.Content = "账号 · 0";
         MiniSecret.Text = "等待 2FA 密钥"; ProfileLabel.Text = "等待密钥"; FieldCount.Text = "";

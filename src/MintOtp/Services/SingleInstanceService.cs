@@ -41,7 +41,11 @@ public sealed class SingleInstanceService : IDisposable
 
     public void RequestActivation()
     {
-        if (!_disposed) _activate.Set();
+        if (!_disposed)
+        {
+            AppLog.Write("instance.activation_requested");
+            _activate.Set();
+        }
     }
 
     public void Dispose()

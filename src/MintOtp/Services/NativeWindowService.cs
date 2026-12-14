@@ -50,6 +50,7 @@ public sealed class NativeWindowService : IDisposable
             _showRegistered = RegisterHotKey(_handle, ShowHotkeyId, modifiers, 0x20);
         if (!_copyRegistered)
             _copyRegistered = RegisterHotKey(_handle, CopyHotkeyId, modifiers, 0x43);
+        AppLog.Write("hotkeys.registered", new { show = _showRegistered, copy = _copyRegistered });
         return HotkeysRegistered;
     }
 

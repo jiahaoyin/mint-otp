@@ -8,6 +8,9 @@
 *.nupkg
 *.snupkg
 *.log
+*.entry
+*.pending
+vault.json
 
 # Editors / operating systems
 .vs/
