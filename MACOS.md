@@ -1,8 +1,8 @@
 # Mint for macOS · Apple Silicon
 
-打包输出为 `dist/macOS/Mint-1.5.0-AppleSilicon.dmg`。最低 macOS 11，面向 Apple M 系列芯片。DMG 内含 `Mint.app` 与 `/Applications` 拖放安装链接，自带 .NET 运行环境。
+打包输出为 `dist/macOS/Mint-1.5.1-AppleSilicon.dmg`。最低 macOS 11，面向 Apple M 系列芯片。DMG 内含 `Mint.app` 与 `/Applications` 拖放安装链接，自带 .NET 运行环境。
 
-诊断日志保存在 `~/Library/Logs/MintOtp`，启用后的加密历史保存在 `~/Library/Application Support/MintOtp/Vault`。这两个位置独立于 `Mint.app`，替换应用会保留已有记录。通过设置打开日志文件夹或解锁加密历史。
+诊断日志保存在 `~/Library/Logs/MintOtp`，写入失败时改用 `~/Library/Application Support/MintOtp/Logs`。启用后的加密历史保存在 `~/Library/Application Support/MintOtp/Vault`。这些位置独立于 `Mint.app`。如果窗口打不开，在 Finder 按 `Command + Shift + G` 输入日志目录，在最新日志中搜索 `app.startup_failed` 或查看最后一条 `app.startup_stage`。
 
 识别有效 2FA 时自动生成 9～16 位随机密码，包含数字、大小写字母和常用英文符号，并剔除相似字符。主面板的刷新图标可以手动换一组。
 
@@ -12,7 +12,7 @@
 
 Windows 现有 WPF 项目保留在 `src/MintOtp`。新增 `src/MintOtp.Desktop` 使用 Avalonia，能在 Windows 和 macOS 上编译，界面和行为来自同一份跨平台源码。它直接引用现有 `src/MintOtp.Core`，解析器、Base32 和 TOTP 没有复制，也没有另写一套算法。两个桌面入口链接同一份非敏感偏好 DTO 和设置存储代码。
 
-macOS 适配点只有剪贴板版本检查、全局快捷键、Dock / 菜单栏恢复、窗口置顶和文件路径。所有账号内容仍只放在内存里。
+macOS 适配覆盖剪贴板版本检查、全局快捷键、Dock / 菜单栏恢复、窗口置顶和文件路径。主窗口打开后会在后台检查 GitHub 正式版，点击「下载更新」才下载并校验 DMG，不会自动安装或上传账号资料。
 
 ## 使用
 
@@ -55,7 +55,7 @@ Pop-Location
 ## 已验证与实机边界
 
 - 与 Windows 共用的解析 / TOTP / 随机密码核心逻辑。
-- 当前跨平台界面的 38 项回归，包括密码居中、点击字符复制、明文、置顶状态、关闭恢复、mini 六位 / 八位、批量切换和清空。
+- 跨平台界面的 59 项回归，包括密码居中、点击字符复制、明文、置顶状态、关闭恢复、mini 六位 / 八位、最近账号、首次加密保存、批量切换、日志路径和更新按钮状态。
 - Apple ARM64 Mach-O 架构、CodeDirectory 页面哈希、Info.plist / CodeResources / entitlements 槽位摘要，以及签名后 .NET bundle 全部条目的完整性。
 - 使用独立归档程序校验 DMG 的 UDIF 块与 CRC、HFS+ 目录、Applications 符号链接和主程序 0755 权限。
 
