@@ -14,6 +14,7 @@ namespace MintOtp.Services;
 /// <summary>Append-only diagnostics. The archive path is independent of app versions and bundles.</summary>
 public sealed class DiagnosticLog
 {
+    private static readonly object FingerprintInitialization = new();
     private readonly object _gate = new();
     private readonly string? _mirrorDirectory;
     private readonly string? _fallbackDirectory;
@@ -115,6 +116,12 @@ public sealed class DiagnosticLog
     }
 
     private static byte[]? LoadFingerprintKey(string fingerprintKeyPath)
+    {
+        // Lazy<T> synchronizes one session. Multiple sessions can share the same user directory.
+        lock (FingerprintInitialization) return LoadOrCreateKey(fingerprintKeyPath);
+    }
+
+    private static byte[]? LoadOrCreateKey(string fingerprintKeyPath)
     {
         try
         {
