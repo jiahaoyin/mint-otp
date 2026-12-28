@@ -17,6 +17,7 @@ public partial class MainWindow : Window
 {
     private readonly AppSettings _settings;
     private readonly HistoryVault? _history;
+    private readonly UpdateController _updates;
     private readonly DispatcherTimer _clock;
     private readonly DispatcherTimer _statusTimer;
     private ClipboardMonitor? _clipboard;
@@ -40,6 +41,12 @@ public partial class MainWindow : Window
     public MainWindow(AppSettings settings, HistoryVault? history)
     {
         InitializeComponent();
+        _updates = new UpdateController(new UpdateService(), (status, canCheck, canDownload) =>
+        {
+            UpdateStatusText.Text = status;
+            CheckUpdateButton.IsEnabled = canCheck;
+            DownloadUpdateButton.IsEnabled = canDownload;
+        });
         _settings = settings;
         _history = history;
         _clock = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
@@ -55,12 +62,16 @@ public partial class MainWindow : Window
         if (_settings.CompactMode) ApplyCompact(true);
         SourceInitialized += (_, _) =>
         {
+            AppLog.StartupStep("clipboard.initialize");
             _clipboard = new ClipboardMonitor(this) { Enabled = _settings.MonitorClipboard };
             _clipboard.TextReceived += (_, args) => ParseInput(args.Text, !args.IsManual);
             _clipboard.StatusChanged += (_, status) => SetStatus(status);
+            AppLog.StartupStep("hotkeys.register");
             _native = new NativeWindowService(this, CopyCurrentCode, RestoreWindow);
             if (!_native.RegisterHotkeys()) HotkeyStatus.Text = "部分全局快捷键被其他程序占用，可使用界面按钮。";
+            AppLog.StartupStep("tray.create");
             _native.CreateTray(ExitApplication);
+            AppLog.StartupStep("window.load");
         };
         AppLog.Write("window.created", new { compact = _settings.CompactMode, topmost = _settings.AlwaysOnTop });
     }
@@ -74,9 +85,10 @@ public partial class MainWindow : Window
         if (Environment.GetCommandLineArgs().Contains("--demo", StringComparer.OrdinalIgnoreCase))
             ParseInput("hello@example.com-MintDemo2026!--JBSWY3DPEHPK3PXP----backup@example.com-区域：US-备用字符ABC", false);
         else if (_settings.MonitorClipboard) _clipboard?.ReadNow();
-        LogStatusText.Text = AppLog.StorageStatus;
-        LogStatusText.ToolTip = AppLog.ArchiveDirectory;
+        AppLog.Ready();
+        RefreshLogStatus();
         if (!AppLog.CanWrite) SetStatus(AppLog.StorageStatus, true);
+        if (!AppLog.IsTestMode) _ = _updates.CheckAsync();
     }
 
     private void ParseInput(string text, bool automatic)
@@ -400,11 +412,18 @@ public partial class MainWindow : Window
     {
         SettingsOverlay.Visibility = SettingsOverlay.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
         AppLog.Write("settings.panel_toggled", new { visible = SettingsOverlay.Visibility == Visibility.Visible });
+        RefreshLogStatus();
+    }
+    private void RefreshLogStatus()
+    {
         LogStatusText.Text = AppLog.StorageStatus;
+        LogStatusText.ToolTip = AppLog.DirectoryPath;
     }
     private void OpenLogs_Click(object sender, RoutedEventArgs e)
     {
-        if (!AppLog.OpenDirectory()) SetStatus("日志暂不可用，请检查应用数据目录权限。", true);
+        bool opened = AppLog.OpenDirectory();
+        RefreshLogStatus();
+        if (!opened) SetStatus(AppLog.CanWrite ? "无法打开文件夹，请查看日志路径。" : AppLog.StorageStatus, true);
     }
     private void OpenHistory_Click(object sender, RoutedEventArgs e)
     {
@@ -414,6 +433,8 @@ public partial class MainWindow : Window
         { Owner = this, Topmost = Topmost };
         window.ShowDialog();
     }
+    private async void CheckUpdate_Click(object sender, RoutedEventArgs e) => await _updates.CheckAsync(manual: true);
+    private async void DownloadUpdate_Click(object sender, RoutedEventArgs e) => await _updates.DownloadAsync();
     private void Setting_Changed(object sender, RoutedEventArgs e)
     {
         _settings.AlwaysOnTop = SettingTopmost.IsChecked == true;

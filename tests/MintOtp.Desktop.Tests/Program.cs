@@ -49,6 +49,9 @@ internal static class Program
                 await Settle();
                 Invoke(window, "ParseInput", $"demo@example.com-password-{Secret}-note", false);
                 Check(Find<Button>(window, "OpenLogsButton").IsEnabled, "Settings expose the log folder action");
+                Check(Find<Button>(window, "CheckUpdateButton").IsEnabled && !Find<Button>(window, "DownloadUpdateButton").IsEnabled,
+                    "Update check is available and download requires a verified release");
+                Check((string)Find<TextBlock>(window, "LogStatusText").ToolTip == AppLog.DirectoryPath, "Tooltip shows the actual log directory");
                 Check(VisibleFields(window).Any(f => f.Value == "demo@example.com"), "Single dash record reaches desktop");
                 Check(Find<Button>(window, "CodeDisplayButton").IsEnabled, "Code characters can be copied");
                 Check(window.FindName("CopyCodeButton") is null && window.FindName("CopyRandomPasswordButton") is null, "Separate copy buttons removed");
@@ -204,8 +207,11 @@ internal static class Program
                 Invoke(window, "Settings_Click", window, new RoutedEventArgs());
                 await Settle();
                 Check(Find<TextBlock>(window, "LogStatusText").Text == "日志可读写 · 更新后保留", "Log archive write status is visible");
+                Find<Button>(window, "DownloadUpdateButton").BringIntoView();
+                await Settle();
                 Capture(window, "settings-logs.png");
                 string diagnostics = string.Join("\n", Directory.GetFiles(AppLog.ArchiveDirectory, "*.log").Select(File.ReadAllText));
+                Check(diagnostics.Contains("app.started") && !diagnostics.Contains("app.startup_failed"), "Native window reaches startup completion");
                 Check(diagnostics.Contains("input.parse_completed") && diagnostics.Contains("window.restoring"), "Normal UI operations produce persistent diagnostic records");
                 Check(!diagnostics.Contains(Secret) && !diagnostics.Contains("demo@example.com") && !diagnostics.Contains(heldPassword), "Diagnostics omit account, 2FA and generated password values");
                 await VerifyHistory(window, vault);

@@ -46,10 +46,16 @@
     <ToggleSwitch x:Name="SettingAutoCopy" Content="识别后复制验证码" />
     <ToggleSwitch x:Name="SettingCloseToTray" Content="关闭到菜单栏" />
     <ToggleSwitch x:Name="SettingClear" Content="30 秒后清理复制内容" ToolTip.Tip="仅清理本工具写入且未被替换的内容" />
-    <TextBlock Text="运行日志" Classes="accent" FontSize="11" Margin="0,12,0,0" />
+    <TextBlock Text="本地历史与日志" Classes="accent" FontSize="11" Margin="0,12,0,0" />
     <Button x:Name="OpenHistoryButton" Content="加密历史" Click="OpenHistory_Click" HorizontalAlignment="Left" />
     <Button x:Name="OpenLogsButton" Content="打开日志文件夹" Click="OpenLogs_Click" HorizontalAlignment="Left" AutomationProperties.Name="打开诊断日志文件夹" />
     <TextBlock x:Name="LogStatusText" Classes="muted" FontSize="11" TextWrapping="Wrap" />
+    <TextBlock Text="在线更新" Classes="accent" FontSize="11" Margin="0,12,0,0" />
+    <TextBlock x:Name="UpdateStatusText" Text="启动后自动检查 GitHub Release" Classes="muted" FontSize="11" TextWrapping="Wrap" />
+    <StackPanel Orientation="Horizontal" Spacing="8">
+     <Button x:Name="CheckUpdateButton" Content="检查更新" Click="CheckUpdate_Click" />
+     <Button x:Name="DownloadUpdateButton" Content="下载更新" Click="DownloadUpdate_Click" IsEnabled="False" />
+    </StackPanel>
     <Border Height="1" Background="#303B41" Margin="0,8" />
     <TextBlock Text="快捷键" FontWeight="SemiBold" Margin="0,8" />
     <TextBlock Text="⌃⌥Space    显示 / 隐藏窗口" Classes="muted" />

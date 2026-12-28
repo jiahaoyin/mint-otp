@@ -101,10 +101,17 @@
      <TextBlock Text="剪贴板" Foreground="{StaticResource Accent}" FontSize="11" Margin="0,0,0,8" />
      <CheckBox x:Name="SettingClear" Content="30 秒后清理复制内容" Click="Setting_Changed" ToolTip="仅清理本工具写入且未被替换的内容" />
      <Border Height="1" Background="{StaticResource Line}" Margin="0,15" />
-     <TextBlock Text="运行日志" Foreground="{StaticResource Accent}" FontSize="11" Margin="0,0,0,8" />
+     <TextBlock Text="本地历史与日志" Foreground="{StaticResource Accent}" FontSize="11" Margin="0,0,0,8" />
      <Button x:Name="OpenHistoryButton" Content="加密历史" HorizontalAlignment="Left" Click="OpenHistory_Click" Margin="0,0,0,6" />
      <Button x:Name="OpenLogsButton" Content="打开日志文件夹" HorizontalAlignment="Left" Click="OpenLogs_Click" AutomationProperties.Name="打开诊断日志文件夹" />
      <TextBlock x:Name="LogStatusText" Foreground="{StaticResource Muted}" FontSize="10" TextWrapping="Wrap" Margin="0,0,0,8" />
+     <Border Height="1" Background="{StaticResource Line}" Margin="0,8" />
+     <TextBlock Text="在线更新" Foreground="{StaticResource Accent}" FontSize="11" Margin="0,0,0,8" />
+     <TextBlock x:Name="UpdateStatusText" Text="启动后自动检查 GitHub Release" Foreground="{StaticResource Muted}" FontSize="10" TextWrapping="Wrap" Margin="0,0,0,8" />
+     <StackPanel Orientation="Horizontal" Margin="0,0,0,15">
+      <Button x:Name="CheckUpdateButton" Content="检查更新" Click="CheckUpdate_Click" />
+      <Button x:Name="DownloadUpdateButton" Content="下载更新" Click="DownloadUpdate_Click" IsEnabled="False" Margin="8,0,0,0" />
+     </StackPanel>
      <Border Height="1" Background="{StaticResource Line}" Margin="0,0,0,20" />
      <TextBlock Text="快捷键" FontWeight="SemiBold" Margin="0,0,0,13" />
      <Grid Margin="0,0,0,10"><TextBlock Text="显示 / 隐藏窗口" Foreground="{StaticResource Muted}" FontSize="12" /><TextBlock Text="Ctrl + Alt + Space" FontFamily="Consolas" FontSize="11" HorizontalAlignment="Right" /></Grid>

@@ -16,6 +16,7 @@ public partial class MainWindow : Window
 {
     private readonly AppSettings _settings;
     private readonly HistoryVault? _history;
+    private readonly UpdateController _updates;
     private readonly DispatcherTimer _clock = new() { Interval = TimeSpan.FromMilliseconds(150) };
     private readonly DispatcherTimer _statusTimer = new() { Interval = TimeSpan.FromSeconds(4) };
     private ClipboardService? _clipboard;
@@ -37,6 +38,12 @@ public partial class MainWindow : Window
     public MainWindow(AppSettings settings, HistoryVault? history)
     {
         InitializeComponent();
+        _updates = new UpdateController(new UpdateService(), (status, canCheck, canDownload) =>
+        {
+            UpdateStatusText.Text = status;
+            CheckUpdateButton.IsEnabled = canCheck;
+            DownloadUpdateButton.IsEnabled = canDownload;
+        });
         _settings = settings;
         _history = history;
         using var icon = AssetLoader.Open(new Uri("avares://Mint/Assets/Mint.png"));
@@ -61,20 +68,24 @@ public partial class MainWindow : Window
         _started = true;
         var screen = Screens.ScreenFromWindow(this);
         if (screen is not null) { MaxHeight = screen.WorkingArea.Height / screen.Scaling - 12; if (!_settings.CompactMode) Height = Math.Min(Height, MaxHeight); }
+        AppLog.StartupStep("clipboard.initialize");
         _clipboard = new ClipboardService(this) { Enabled = _settings.MonitorClipboard };
         _clipboard.TextReceived += (text, manual) => ParseText(text, !manual);
         _clipboard.StatusChanged += message => SetStatus(message, true);
         _clipboard.Start();
+        AppLog.StartupStep("hotkeys.register");
         _native = new MacNative(ToggleVisible, () => CopyCurrentCode());
         if (OperatingSystem.IsMacOS() && !_native.RegisterHotkeys()) HotkeyStatus.Text = "部分全局快捷键已被系统或其他应用占用，请使用菜单栏或界面按钮。";
+        AppLog.StartupStep("window.load");
         _clock.Start();
         UpdateMonitor();
         if (Environment.GetCommandLineArgs().Contains("--demo"))
             ParseText("hello@example.com-MintDemo2026!--JBSWY3DPEHPK3PXP----backup@example.com-区域：US-备用字符ABC");
         else if (_settings.MonitorClipboard) _ = _clipboard.ReadAsync();
-        LogStatusText.Text = AppLog.StorageStatus;
-        ToolTip.SetTip(LogStatusText, AppLog.ArchiveDirectory);
+        AppLog.Ready();
+        RefreshLogStatus();
         if (!AppLog.CanWrite) SetStatus(AppLog.StorageStatus, true);
+        if (!AppLog.IsTestMode) _ = _updates.CheckAsync();
     }
 
     public bool ParseText(string text, bool automatic = false)
@@ -329,11 +340,18 @@ public partial class MainWindow : Window
     {
         SettingsPanel.IsVisible = !SettingsPanel.IsVisible;
         AppLog.Write("settings.panel_toggled", new { visible = SettingsPanel.IsVisible });
+        RefreshLogStatus();
+    }
+    private void RefreshLogStatus()
+    {
         LogStatusText.Text = AppLog.StorageStatus;
+        ToolTip.SetTip(LogStatusText, AppLog.DirectoryPath);
     }
     private void OpenLogs_Click(object? sender, RoutedEventArgs args)
     {
-        if (!AppLog.OpenDirectory()) SetStatus("日志暂不可用，请检查应用数据目录权限。", true);
+        bool opened = AppLog.OpenDirectory();
+        RefreshLogStatus();
+        if (!opened) SetStatus(AppLog.CanWrite ? "无法打开文件夹，请查看日志路径。" : AppLog.StorageStatus, true);
     }
     private async void OpenHistory_Click(object? sender, RoutedEventArgs args)
     {
@@ -343,6 +361,8 @@ public partial class MainWindow : Window
         { Topmost = Topmost };
         await window.ShowDialog(this);
     }
+    private async void CheckUpdate_Click(object? sender, RoutedEventArgs args) => await _updates.CheckAsync(manual: true);
+    private async void DownloadUpdate_Click(object? sender, RoutedEventArgs args) => await _updates.DownloadAsync();
     private void Minimize_Click(object? sender, RoutedEventArgs args) => WindowState = WindowState.Minimized;
     private void Close_Click(object? sender, RoutedEventArgs args) => Close();
     private void Exit_Click(object? sender, RoutedEventArgs args) { if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop) desktop.Shutdown(); }

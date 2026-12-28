@@ -87,12 +87,17 @@ Dispatcher.UIThread.Post(async () =>
         window.ParseText("a@example.com-pw-JBSWY3DPEHPK3PXP\nb@example.com-pw-GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ");
         Check(window.FindControl<StackPanel>("AccountList")!.Children.Count == 2, "Batch list");
         Check(window.FindControl<Button>("OpenLogsButton")!.IsEnabled, "Settings expose the log folder action");
+        Check(window.FindControl<Button>("CheckUpdateButton")!.IsEnabled && !window.FindControl<Button>("DownloadUpdateButton")!.IsEnabled,
+            "Update check is available and download requires a verified release");
+        Check(Equals(ToolTip.GetTip(window.FindControl<TextBlock>("LogStatusText")!), AppLog.DirectoryPath), "Tooltip shows the actual log directory");
         window.FindControl<Border>("SettingsPanel")!.IsVisible = true;
         await Task.Delay(50);
-        window.FindControl<Button>("OpenLogsButton")!.BringIntoView();
+        window.FindControl<Button>("DownloadUpdateButton")!.BringIntoView();
+        await Task.Delay(100);
         await Capture(window, "mac-layout-settings-logs.png");
         Check(window.FindControl<TextBlock>("LogStatusText")!.Text == "日志可读写 · 更新后保留", "Cross-platform log archive is writable");
         string diagnostics = string.Join("\n", Directory.GetFiles(AppLog.ArchiveDirectory, "*.log").Select(File.ReadAllText));
+        Check(diagnostics.Contains("app.started") && !diagnostics.Contains("app.startup_failed"), "Avalonia window reaches startup completion");
         Check(diagnostics.Contains("input.parse_completed") && diagnostics.Contains("clipboard.copy_completed"), "Cross-platform operations produce persistent logs");
         Check(!diagnostics.Contains("JBSWY3DPEHPK3PXP") && !diagnostics.Contains("Pass!2026") && !diagnostics.Contains(password!), "Cross-platform logs omit all sensitive values");
         const string passphrase = "Demo vault test phrase";

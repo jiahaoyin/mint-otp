@@ -3,6 +3,7 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
+    <StartupObject>MintOtp.Program</StartupObject>
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
@@ -10,7 +11,7 @@
     <RootNamespace>MintOtp</RootNamespace>
     <Version>1.5.0</Version>
     <Product>Mint 验证码助手</Product>
-    <Description>离线剪贴板 2FA 与账号解析助手</Description>
+    <Description>在本机解析账号和生成 2FA 验证码的剪贴板助手</Description>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>..\MintOtp.Desktop\Assets\Mint.ico</ApplicationIcon>
   </PropertyGroup>

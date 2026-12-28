@@ -9,5 +9,6 @@
   <ItemGroup>
     <ProjectReference Include="../../src/MintOtp.Core/MintOtp.Core.csproj" />
     <Compile Include="../../src/MintOtp/Services/AppLog.cs" Link="AppLog.cs" />
+    <Compile Include="../../src/MintOtp/Services/UpdateService.cs" Link="UpdateService.cs" />
   </ItemGroup>
 </Project>
