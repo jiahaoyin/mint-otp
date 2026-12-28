@@ -12,6 +12,9 @@ public partial class App : Application
     private TrayIcon? _tray;
     public override void Initialize()
     {
+        // Accessing UIThread before platform setup creates a dispatcher without the macOS event loop.
+        Avalonia.Threading.Dispatcher.UIThread.UnhandledException += (_, evt) =>
+            AppLog.Write("app.dispatcher_exception", error: evt.Exception);
         AppLog.StartupStep("avalonia.resources");
         AvaloniaXamlLoader.Load(this);
     }

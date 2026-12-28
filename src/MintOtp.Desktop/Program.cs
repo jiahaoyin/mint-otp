@@ -22,8 +22,6 @@ public static class Program
     private static int Start(string[] args)
     {
         AppLog.StartupStep("avalonia.platform");
-        Avalonia.Threading.Dispatcher.UIThread.UnhandledException += (_, evt) =>
-            AppLog.Write("app.dispatcher_exception", error: evt.Exception);
         try
         {
             return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
