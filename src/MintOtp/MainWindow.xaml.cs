@@ -17,6 +17,8 @@ public partial class MainWindow : Window
 {
     private readonly AppSettings _settings;
     private readonly HistoryVault? _history;
+    private readonly RecentAccounts _recent = new();
+    private HistoryWindow? _historyWindow;
     private readonly UpdateController _updates;
     private readonly DispatcherTimer _clock;
     private readonly DispatcherTimer _statusTimer;
@@ -49,6 +51,7 @@ public partial class MainWindow : Window
         });
         _settings = settings;
         _history = history;
+        RefreshAccountTabs();
         _clock = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
         _clock.Tick += (_, _) => UpdateCode();
         _statusTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
@@ -116,8 +119,9 @@ public partial class MainWindow : Window
             AppLog.Write("input.ignored", new { reason = "no-2fa-or-email-password", automatic, fingerprint });
             return;
         }
-        bool historySaved = HistoryStorage.Capture(_history, result, automatic);
         _accounts = result.Accounts.Select(RandomPasswordGenerator.OnRecognition).ToArray();
+        bool historySaved = HistoryStorage.Capture(_history, _recent, _accounts, automatic);
+        _historyWindow?.OnCaptured();
         int selectedIndex = preferred is null ? 0 : result.Accounts.ToList().IndexOf(preferred);
         _currentFingerprint = fingerprint;
         AppLog.Write("input.displayed", new
@@ -125,13 +129,13 @@ public partial class MainWindow : Window
             accounts = _accounts.Count, selectedIndex,
             generatedPasswords = _accounts.Count(account => account.GeneratedPassword is not null), fingerprint
         });
-        BatchTab.Content = $"账号 · {_accounts.Count}";
+        RefreshAccountTabs();
         SelectAccount(_accounts[selectedIndex]);
         BuildAccountList();
         if (!automatic) InputText.Clear();
         SetStatus(result.Error ?? (_accounts.Count == 1 ? "已识别" : $"已识别 {_accounts.Count} 个账号"), result.Error is not null);
         if (!historySaved) SetStatus("已识别，写入加密历史失败", true);
-        if (automatic && _settings.AutoShow)
+        if (automatic && _settings.AutoShow && _historyWindow is null)
         {
             RestoreWindow(activate: false);
         }
@@ -391,6 +395,7 @@ public partial class MainWindow : Window
         AppLog.Write("window.closing", new { exiting = _exiting });
         _clock.Stop(); _statusTimer.Stop();
         _clipboard?.Dispose(); _native?.Dispose();
+        _recent.Clear();
         _accounts = Array.Empty<ParsedAccount>(); _current = null; _currentFingerprint = null; _standalonePassword = null; InputText.Clear();
     }
     private void Header_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -425,13 +430,38 @@ public partial class MainWindow : Window
         RefreshLogStatus();
         if (!opened) SetStatus(AppLog.CanWrite ? "无法打开文件夹，请查看日志路径。" : AppLog.StorageStatus, true);
     }
-    private void OpenHistory_Click(object sender, RoutedEventArgs e)
+    private void RefreshAccountTabs()
     {
-        if (_history is null) return;
+        RecentTab.Content = _history?.IsConfigured == true ? "账号 · 解锁" : $"账号 · {_recent.Items.Length}";
+        BatchTab.Content = $"本批 · {_accounts.Count}";
+        BatchTab.Visibility = _accounts.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        if (_accounts.Count < 2) { _batchOpen = false; UpdateTabs(); }
+    }
+
+    private void RestoreRecord(ParsedAccount account)
+    {
+        SettingsOverlay.Visibility = Visibility.Collapsed;
+        _accounts = new[] { account };
+        _currentFingerprint = AppLog.Fingerprint(account.SourceText);
+        RefreshAccountTabs();
+        SelectAccount(account);
+        BuildAccountList();
+        MainScroll.ScrollToTop();
+        SetStatus("已打开账号");
+    }
+
+    private void Recent_Click(object sender, RoutedEventArgs e) => OpenHistory(true);
+    private void OpenHistory_Click(object sender, RoutedEventArgs e) => OpenHistory(false);
+    private void OpenHistory(bool recentOnly)
+    {
+        if (_history is null || _historyWindow is not null) return;
         var window = new HistoryWindow(_history, async value => _clipboard is not null &&
-            await _clipboard.CopyAsync(value, _settings.ClearClipboardAfter30Seconds) == ClipboardCopyResult.Success)
+            await _clipboard.CopyAsync(value, _settings.ClearClipboardAfter30Seconds) == ClipboardCopyResult.Success,
+            _recent, recentOnly, RestoreRecord)
         { Owner = this, Topmost = Topmost };
-        window.ShowDialog();
+        _historyWindow = window;
+        try { window.ShowDialog(); }
+        finally { _historyWindow = null; RefreshAccountTabs(); }
     }
     private async void CheckUpdate_Click(object sender, RoutedEventArgs e) => await _updates.CheckAsync(manual: true);
     private async void DownloadUpdate_Click(object sender, RoutedEventArgs e) => await _updates.DownloadAsync();
@@ -496,11 +526,12 @@ public partial class MainWindow : Window
     private void Clear_Click(object sender, RoutedEventArgs e)
     {
         AppLog.Write("session.cleared", new { accounts = _accounts.Count });
+        _recent.Clear();
         _accounts = Array.Empty<ParsedAccount>(); _current = null; _lastSecond = -1;
         _currentFingerprint = null;
         _standalonePassword = null; UpdateRandomPassword();
         AccountList.Children.Clear(); FieldsList.Children.Clear(); InputText.Clear();
-        BatchTab.Content = "账号 · 0"; ProfileLabel.Text = "等待密钥"; CodeTypeLabel.Text = "验证码"; AlgorithmLabel.Text = "TOTP";
+        RefreshAccountTabs(); ProfileLabel.Text = "等待密钥"; CodeTypeLabel.Text = "验证码"; AlgorithmLabel.Text = "TOTP";
         MiniSecretLabel.Text = "等待 2FA 密钥";
         WarningText.Visibility = Visibility.Collapsed; DetailsPanel.Visibility = Visibility.Collapsed;
         FieldCountLabel.Text = ""; UpdateCode(); SetStatus("已清空");

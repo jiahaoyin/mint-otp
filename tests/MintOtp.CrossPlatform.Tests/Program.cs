@@ -100,17 +100,38 @@ Dispatcher.UIThread.Post(async () =>
         Check(diagnostics.Contains("app.started") && !diagnostics.Contains("app.startup_failed"), "Avalonia window reaches startup completion");
         Check(diagnostics.Contains("input.parse_completed") && diagnostics.Contains("clipboard.copy_completed"), "Cross-platform operations produce persistent logs");
         Check(!diagnostics.Contains("JBSWY3DPEHPK3PXP") && !diagnostics.Contains("Pass!2026") && !diagnostics.Contains(password!), "Cross-platform logs omit all sensitive values");
+        window.FindControl<Border>("SettingsPanel")!.IsVisible = false;
+        window.ClearSession();
+        window.ParseText("first@example.com-DemoOne!", true);
+        window.ParseText("next@example.com-DemoTwo!", true);
+        window.ParseText("first@example.com-DemoOne!", true);
+        window.ParseText("first@example.com-DemoOne!", true);
+        Check((string?)window.FindControl<Button>("RecentTab")!.Content == "账号 · 2", "Recent count deduplicates separate copies");
+        window.FindControl<Button>("RecentTab")!.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        await Task.Delay(100);
+        var recentDialog = window.OwnedWindows.OfType<HistoryWindow>().Single();
+        var recentList = recentDialog.FindControl<ListBox>("Records")!;
+        Check(recentList.Items.Count == 2 && ((HistoryRecord)recentList.Items[0]!).Account == "first@example.com", "Account tab promotes repeated copies");
+        recentList.SelectedIndex = 1;
+        await Capture(recentDialog, "mac-recent-accounts.png");
+        recentDialog.FindControl<Button>("RestoreButton")!.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        await Task.Delay(100);
+        Check(window.DisplayedFields.Any(f => f.Value == "DemoTwo!"), "Opening an account restores actual data");
+        var recent = (RecentAccounts)typeof(MainWindow).GetField("_recent", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(window)!;
+        Check(recent.Items[0].Account == "first@example.com", "Opening a record does not change copy order");
         const string passphrase = "Demo vault test phrase";
         string copied = "";
-        var history = new HistoryWindow(vault, value => { copied = value; return Task.FromResult(true); });
+        var history = new HistoryWindow(vault, value => { copied = value; return Task.FromResult(true); }, recent, true);
         history.Show();
         try
         {
+            Click("SaveRecentButton");
             await Capture(history, "mac-history-setup.png");
             history.FindControl<TextBox>("PasswordInput")!.Text = passphrase;
             history.FindControl<TextBox>("NewPassword")!.Text = passphrase;
             Click("Submit");
             await WaitForChange(() => history.FindControl<Grid>("Browser")!.IsVisible);
+            Check(history.FindControl<ListBox>("Records")!.Items.Count == 2 && recent.Items.Length == 0, "First setup transfers session accounts to encrypted storage");
             Click("LockButton");
             window.ParseText("vault@example.com----DemoHistory!----JBSWY3DPEHPK3PXP", automatic: true);
             history.FindControl<TextBox>("PasswordInput")!.Text = passphrase;
@@ -118,6 +139,7 @@ Dispatcher.UIThread.Post(async () =>
             await WaitForChange(() => history.FindControl<Grid>("Browser")!.IsVisible);
             var search = history.FindControl<TextBox>("SearchInput")!;
             var records = history.FindControl<ListBox>("Records")!;
+            Check(records.Items.Count == 3 && ((HistoryRecord)records.Items[0]!).Account == "vault@example.com", "Locked capture precedes imported records");
             search.Text = "DemoHistory!";
             await Task.Delay(100);
             Check(records.Items.Count == 1, "History search finds the complete credential record");

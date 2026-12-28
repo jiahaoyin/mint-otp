@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -17,12 +18,17 @@ internal static class HistoryStorage
     internal static bool IsStorageError(Exception error) =>
         error is IOException or InvalidDataException or UnauthorizedAccessException or CryptographicException or JsonException or ArgumentException;
 
-    internal static bool Capture(HistoryVault? vault, ParseResult result, bool automatic)
+    internal static bool Capture(HistoryVault? vault, RecentAccounts recent, IReadOnlyList<ParsedAccount> accounts, bool automatic)
     {
-        if (vault is null || !vault.IsConfigured) return true;
+        var batch = RecentAccounts.Snapshot(accounts, automatic ? "自动识别" : "手动解析");
+        if (vault is null || !vault.IsConfigured)
+        {
+            recent.Add(batch);
+            return true;
+        }
         try
         {
-            int saved = vault.Capture(result.Accounts, automatic ? "自动识别" : "手动解析");
+            int saved = vault.Capture(batch);
             if (saved > 0) AppLog.Write("history.captured", new { records = saved });
             return true;
         }

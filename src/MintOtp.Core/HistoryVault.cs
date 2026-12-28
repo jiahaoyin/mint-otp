@@ -4,14 +4,22 @@ using System.Text.Json;
 
 namespace MintOtp.Core;
 
-public sealed record HistoryRecord(DateTimeOffset Time, string Account, ParsedField[] Fields, string Original, string Source)
+public sealed record HistoryRecord(DateTimeOffset Time, string Account, ParsedField[] Fields, string Original, string Source,
+    string? GeneratedPassword = null)
 {
     public string Title => string.IsNullOrEmpty(Account) ? "独立 2FA" : Account;
     public string Subtitle => $"{Time.ToLocalTime():yyyy-MM-dd HH:mm:ss} · {Source}";
 
+    public ParsedAccount? Restore()
+    {
+        var accounts = ClipboardParser.Parse(Original).Accounts;
+        return accounts.Count == 1 ? accounts[0] with { Fields = Fields, GeneratedPassword = GeneratedPassword } : null;
+    }
+
     public bool Matches(string query) => string.IsNullOrWhiteSpace(query) ||
         Title.Contains(query, StringComparison.OrdinalIgnoreCase) ||
         Subtitle.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+        GeneratedPassword?.Contains(query, StringComparison.OrdinalIgnoreCase) == true ||
         Original.Contains(query, StringComparison.OrdinalIgnoreCase) ||
         Fields.Any(field => field.Label.Contains(query, StringComparison.OrdinalIgnoreCase) ||
                             field.Value.Contains(query, StringComparison.OrdinalIgnoreCase));
@@ -28,6 +36,8 @@ public sealed class HistoryVault(string directory)
     private string HeaderPath => Path.Combine(directory, "vault.json");
     private string ModePath => Path.Combine(directory, "capture");
     private string EntriesPath => Path.Combine(directory, "entries");
+    // Only opaque, random entry names reach disk. Never put an account or a password hash in a file name.
+    private readonly List<(string Identity, string Id, DateTimeOffset Time)> _recentIds = [];
 
     public bool IsConfigured => File.Exists(HeaderPath);
     public bool IsRecording => IsConfigured && (!File.Exists(ModePath) || File.ReadAllText(ModePath) == "on");
@@ -50,17 +60,28 @@ public sealed class HistoryVault(string directory)
         WriteHeader(key, newPassword, overwrite: true);
     }
 
-    public int Capture(IReadOnlyList<ParsedAccount> accounts, string source)
+    public int Capture(IReadOnlyList<ParsedAccount> accounts, string source) =>
+        Capture(RecentAccounts.Snapshot(accounts, source));
+
+    public int Capture(IReadOnlyList<HistoryRecord> records)
     {
-        if (!IsRecording) return 0;
+        lock (_recentIds) return SaveRecords(records);
+    }
+
+    private int SaveRecords(IReadOnlyList<HistoryRecord> records)
+    {
+        if (records.Count == 0 || !IsRecording) return 0;
         using var publicKey = RSA.Create();
         publicKey.ImportSubjectPublicKeyInfo(ReadHeader().PublicKey, out _);
         int saved = 0;
-        var now = DateTimeOffset.Now;
-        foreach (var account in accounts.Where(row => row.Otp is not null || row.HasEmailAndPassword))
+        // Oldest first keeps the newest rows in the bounded, in-memory identity map.
+        foreach (var record in records.Reverse())
         {
-            string id = Guid.NewGuid().ToString("N");
-            var record = new HistoryRecord(now, account.Account, account.Fields.ToArray(), account.SourceText, source);
+            string identity = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(record.Original.Trim())));
+            int index = _recentIds.FindIndex(row => row.Identity == identity);
+            // A fresh copy may have arrived while the initial password was being set.
+            if (index >= 0 && _recentIds[index].Time > record.Time) { saved++; continue; }
+            string id = index < 0 ? Guid.NewGuid().ToString("N") : _recentIds[index].Id;
             byte[] plain = JsonSerializer.SerializeToUtf8Bytes(record);
             byte[] key = RandomNumberGenerator.GetBytes(32);
             try
@@ -69,7 +90,10 @@ public sealed class HistoryVault(string directory)
                 var cipher = Encrypt(plain, key, EntryContext(id));
                 byte[] encoded = JsonSerializer.SerializeToUtf8Bytes(new Entry(Schema, wrappedKey, cipher));
                 if (encoded.Length > MaxRecordSize) throw new InvalidDataException("History record is too large.");
-                AtomicWrite(Path.Combine(EntriesPath, id + ".entry"), encoded, false);
+                AtomicWrite(Path.Combine(EntriesPath, id + ".entry"), encoded, index >= 0);
+                if (index >= 0) _recentIds.RemoveAt(index);
+                _recentIds.Insert(0, (identity, id, record.Time));
+                if (_recentIds.Count > RecentAccounts.Limit) _recentIds.RemoveAt(RecentAccounts.Limit);
                 saved++;
             }
             finally
@@ -185,7 +209,7 @@ public sealed class HistoryVault(string directory)
     {
         private readonly RSA _key;
         private readonly string _entriesPath;
-        private readonly Dictionary<string, HistoryRecord> _decoded = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, (DateTime Modified, HistoryRecord Record)> _decoded = new(StringComparer.Ordinal);
 
         internal HistorySession(RSA key, string entriesPath)
         {
@@ -203,9 +227,11 @@ public sealed class HistoryVault(string directory)
                 cancellation.ThrowIfCancellationRequested();
                 try
                 {
-                    if (!_decoded.TryGetValue(path, out var record))
+                    var file = new FileInfo(path);
+                    if (!_decoded.TryGetValue(path, out var cached) || cached.Modified != file.LastWriteTimeUtc)
                     {
-                        if (new FileInfo(path).Length > MaxRecordSize) throw new InvalidDataException();
+                        if (file.Length > MaxRecordSize) throw new InvalidDataException();
+                        HistoryRecord record;
                         string id = Path.GetFileNameWithoutExtension(path);
                         var entry = JsonSerializer.Deserialize<Entry>(File.ReadAllBytes(path));
                         if (entry is not { Version: Schema, WrappedKey.Length: > 0, Cipher: not null }) throw new InvalidDataException();
@@ -217,9 +243,10 @@ public sealed class HistoryVault(string directory)
                             finally { CryptographicOperations.ZeroMemory(plain); }
                         }
                         finally { CryptographicOperations.ZeroMemory(key); }
-                        _decoded.Add(path, record);
+                        cached = (file.LastWriteTimeUtc, record);
+                        _decoded[path] = cached;
                     }
-                    records.Add(record);
+                    records.Add(cached.Record);
                 }
                 catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or CryptographicException)
                 { unreadable++; }

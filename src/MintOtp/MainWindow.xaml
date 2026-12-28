@@ -35,7 +35,8 @@
      <Grid x:Name="TabBar" Margin="0,0,0,12"><Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
       <StackPanel Orientation="Horizontal">
        <Button x:Name="LiveTab" Content="当前" Padding="13,7" Foreground="{StaticResource Accent}" Background="#23352F" BorderThickness="0" Click="LiveTab_Click" />
-       <Button x:Name="BatchTab" Content="账号 · 0" Padding="13,7" Background="Transparent" BorderThickness="0" Foreground="{StaticResource Muted}" Margin="5,0,0,0" Click="BatchTab_Click" />
+       <Button x:Name="RecentTab" Content="账号 · 0" Padding="11,7" Background="Transparent" BorderThickness="0" Foreground="{StaticResource Muted}" Margin="5,0,0,0" Click="Recent_Click" ToolTip="查看最近 100 条账号资料" />
+       <Button x:Name="BatchTab" Content="本批" Visibility="Collapsed" Padding="11,7" Background="Transparent" BorderThickness="0" Foreground="{StaticResource Muted}" Margin="5,0,0,0" Click="BatchTab_Click" />
       </StackPanel>
       <Button Grid.Column="1" Style="{StaticResource IconButton}" Content="&#xE74D;" FontSize="13" Click="Clear_Click" ToolTip="清空当前会话" AutomationProperties.Name="清空当前会话" />
      </Grid>

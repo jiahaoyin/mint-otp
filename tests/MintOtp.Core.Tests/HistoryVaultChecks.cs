@@ -10,6 +10,63 @@ internal static class HistoryVaultChecks
 
     public static void Run(Action<string, Action> test)
     {
+        test("Recent accounts keep the newest 100 distinct rows, not the last batch", () =>
+        {
+            var recent = new RecentAccounts();
+            for (int i = 0; i < 105; i++)
+                recent.Add(RecentAccounts.Snapshot(ClipboardParser.Parse($"person{i}@example.com-Pass!").Accounts, "manual"));
+            Require(recent.Items.Length == 100 && recent.Items[0].Account == "person104@example.com" &&
+                recent.Items[^1].Account == "person5@example.com");
+            var again = RecentAccounts.Snapshot(ClipboardParser.Parse("person5@example.com-Pass!").Accounts, "auto");
+            recent.Add(again);
+            recent.Add(again);
+            Require(recent.Items.Length == 100 && recent.Items[0].Account == "person5@example.com" &&
+                recent.Items[1].Account == "person104@example.com" && recent.Items.Count(row => row.Account == "person5@example.com") == 1);
+            recent.Clear();
+            Require(recent.Items.Length == 0);
+        });
+        test("Repeated input preserves latest snapshot and changed credentials remain independently accessible", () =>
+        {
+            var recent = new RecentAccounts();
+            var batch = ClipboardParser.Parse(Raw + "\nsecond@example.com-Pass!\n" + Raw);
+            var snapshots = RecentAccounts.Snapshot(batch.Accounts.Select(RandomPasswordGenerator.OnRecognition), "manual");
+            recent.Add(snapshots);
+            Require(recent.Items.Length == 2 && recent.Items[0].Original == Raw && recent.Items[1].Account == "second@example.com");
+            var updated = Raw.Replace("DemoPassword!", "ChangedPassword!");
+            recent.Add(RecentAccounts.Snapshot(ClipboardParser.Parse(updated).Accounts, "auto"));
+            var original = recent.Items[1].Restore();
+            Require(recent.Items.Length == 3 && original?.Password == "DemoPassword!" &&
+                original.GeneratedPassword == snapshots[0].GeneratedPassword && original.Otp?.Secret == "JBSWY3DPEHPK3PXP");
+            Require(recent.Items[0].Original == updated);
+            recent.Add(RecentAccounts.Snapshot(ClipboardParser.Parse("not----credentials").Accounts, "manual"));
+            Require(recent.Items.Length == 3);
+        });
+        test("Encrypted recent snapshots survive restart, deduplicate, refresh the top row and keep legacy history", () =>
+        {
+            string directory = NewDirectory();
+            var vault = new HistoryVault(directory);
+            vault.Setup(Password);
+            var batch = ClipboardParser.Parse(string.Join("\n", Enumerable.Range(0, 103).Select(i => $"person{i}@example.com-Pass!")));
+            vault.Capture(batch.Accounts, "manual");
+            var accounts = ClipboardParser.Parse(Raw).Accounts.Select(RandomPasswordGenerator.OnRecognition).ToArray();
+            vault.Capture(accounts, "first");
+            vault.Capture(accounts, "second");
+            Require(Directory.GetFiles(Path.Combine(directory, "entries"), "*.entry").Length == 104);
+            using var session = new HistoryVault(directory).Unlock(Password);
+            var read = session.Read();
+            var recent = RecentAccounts.Latest(read.Records);
+            Require(recent.Length == 100 && recent[0].Original == Raw && recent[0].Source == "second" &&
+                recent[0].GeneratedPassword == accounts[0].GeneratedPassword && recent[1].Account == "person0@example.com");
+            vault.Capture(ClipboardParser.Parse("further@example.com-Other!").Accounts, "more");
+            vault.Capture(accounts, "again");
+            recent = RecentAccounts.Latest(session.Read().Records);
+            Require(recent[0].Source == "again" && recent[1].Account == "further@example.com" && recent.Count(r => r.Original == Raw) == 1);
+            var restarted = new HistoryVault(directory);
+            restarted.Capture(accounts, "after restart");
+            recent = RecentAccounts.Latest(session.Read().Records);
+            Require(recent[0].Source == "after restart" && recent.Length == 100 && recent.Count(r => r.Original == Raw) == 1);
+        });
+
         test("Vault opt-in, locked capture, correct password, full field search and encrypted storage", () =>
         {
             string directory = NewDirectory();
@@ -59,7 +116,7 @@ internal static class HistoryVaultChecks
             string directory = NewDirectory();
             var vault = new HistoryVault(directory);
             vault.Setup(Password);
-            for (int i = 0; i < 2; i++) vault.Capture(ClipboardParser.Parse(Raw).Accounts, "手动解析");
+            vault.Capture(ClipboardParser.Parse(Raw + "\nother@example.com-Other!").Accounts, "手动解析");
             string path = Directory.EnumerateFiles(Path.Combine(directory, "entries"), "*.entry").First();
             string body = File.ReadAllText(path);
             int offset = body.IndexOf("\"Data\":\"", StringComparison.Ordinal) + 8;

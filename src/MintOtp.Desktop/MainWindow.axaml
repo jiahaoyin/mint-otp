@@ -16,7 +16,11 @@
    <ScrollViewer x:Name="MainScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="22,0,22,16">
     <StackPanel Spacing="14">
      <Grid ColumnDefinitions="*,Auto"><StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center"><Ellipse x:Name="MonitorDot" Width="6" Height="6" Fill="#9DF4CF" /><TextBlock x:Name="MonitorLabel" Text="监听中" Classes="muted" /></StackPanel><Button x:Name="MonitorButton" Grid.Column="1" Classes="link" Content="暂停" Click="Monitor_Click" /></Grid>
-     <Grid ColumnDefinitions="*,Auto"><StackPanel Orientation="Horizontal" Spacing="4"><Button x:Name="LiveTab" Content="当前" Click="Live_Click" /><Button x:Name="BatchTab" Classes="link" Content="账号 · 0" Click="Batch_Click" /></StackPanel><Button Grid.Column="1" Classes="icon" Content="⌫" Click="Clear_Click" ToolTip.Tip="清空当前会话" /></Grid>
+     <Grid ColumnDefinitions="*,Auto"><StackPanel Orientation="Horizontal" Spacing="4">
+      <Button x:Name="LiveTab" Content="当前" Click="Live_Click" />
+      <Button x:Name="RecentTab" Classes="link" Content="账号 · 0" Click="Recent_Click" ToolTip.Tip="查看最近 100 条账号资料" />
+      <Button x:Name="BatchTab" Classes="link" Content="本批" IsVisible="False" Click="Batch_Click" />
+     </StackPanel><Button Grid.Column="1" Classes="icon" Content="⌫" Click="Clear_Click" ToolTip.Tip="清空当前会话" /></Grid>
      <Border x:Name="BatchPanel" IsVisible="False" Background="#191F23" CornerRadius="10" Padding="12"><ScrollViewer MaxHeight="180"><StackPanel x:Name="AccountList" Spacing="4" /></ScrollViewer></Border>
      <Border Background="#1B2A25" BorderBrush="#38594A" BorderThickness="1" CornerRadius="14" Padding="22,17,22,15">
       <StackPanel Spacing="9">

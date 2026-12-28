@@ -242,16 +242,42 @@ internal static class Program
     {
         const string passphrase = "Demo vault test phrase";
         var copied = "";
-        var history = new HistoryWindow(vault, value => { copied = value; return Task.FromResult(true); }) { Owner = owner };
+        Invoke(owner, "Clear_Click", owner, new RoutedEventArgs());
+        Invoke(owner, "ParseInput", "first@example.com-DemoOne!", true);
+        Invoke(owner, "ParseInput", "next@example.com-DemoTwo!", false);
+        Invoke(owner, "ParseInput", "first@example.com-DemoOne!", true);
+        Invoke(owner, "ParseInput", "first@example.com-DemoOne!", true);
+        Check((string)Find<Button>(owner, "RecentTab").Content == "账号 · 2", "Recent count deduplicates separate copies");
+        var inspect = owner.Dispatcher.InvokeAsync(() =>
+        {
+            var dialog = owner.OwnedWindows.OfType<HistoryWindow>().Single();
+            try
+            {
+                var list = Find<ListBox>(dialog, "Records");
+                Check(list.Items.Count == 2 && ((HistoryRecord)list.Items[0]).Account == "first@example.com", "Account tab promotes repeated copies");
+                list.SelectedIndex = 1;
+                Capture(dialog, "recent-accounts.png");
+                Find<Button>(dialog, "RestoreButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            }
+            finally { if (dialog.IsVisible) dialog.Close(); }
+        }, DispatcherPriority.ApplicationIdle);
+        Find<Button>(owner, "RecentTab").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await inspect;
+        Check(VisibleFields(owner).Any(f => f.Value == "DemoTwo!"), "Opening a recent account restores its fields");
+        var recent = (RecentAccounts)typeof(MainWindow).GetField("_recent", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(owner)!;
+        Check(recent.Items[0].Account == "first@example.com", "Viewing a record does not promote it");
+        var history = new HistoryWindow(vault, value => { copied = value; return Task.FromResult(true); }, recent, true) { Owner = owner };
         history.Show();
         try
         {
             await Settle();
+            Click("SaveRecentButton");
             Capture(history, "history-setup.png");
             Find<PasswordBox>(history, "PasswordInput").Password = passphrase;
             Find<PasswordBox>(history, "NewPassword").Password = passphrase;
             Click("Submit");
             await WaitForChange(() => Find<Grid>(history, "Browser").IsVisible);
+            Check(Find<ListBox>(history, "Records").Items.Count == 2 && recent.Items.Length == 0, "Enabling storage transfers session rows to the encrypted vault");
             Click("LockButton");
             Invoke(owner, "ParseInput", $"vault@example.com----DemoHistory!----{Secret}", true);
             Find<PasswordBox>(history, "PasswordInput").Password = "Incorrect demo phrase";
@@ -263,6 +289,7 @@ internal static class Program
             await WaitForChange(() => Find<Grid>(history, "Browser").IsVisible);
             var search = Find<TextBox>(history, "SearchInput");
             var records = Find<ListBox>(history, "Records");
+            Check(records.Items.Count == 3 && ((HistoryRecord)records.Items[0]).Account == "vault@example.com", "Locked capture precedes imported records");
             search.Text = "no such record";
             Check(records.Items.Count == 0, "History search filters nonmatches");
             search.Text = Secret;
