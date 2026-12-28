@@ -8,6 +8,10 @@
 
 本次在 Windows 上交叉编译，生成真正的 UDZO/HFS+ 磁盘映像，并为 app 及原生库添加 ad-hoc 签名。没有使用 Apple Developer ID，也未向 Apple 公证。Gatekeeper 可能提示无法验证开发者；这与 App Store / 已公证发行版不同。
 
+## 首次打开
+
+从 GitHub 下载 DMG，核对文件 SHA-256 后挂载，将 Mint 拖入「应用程序」。尝试打开一次。若系统提示无法验证开发者，确认来源和校验值后，前往「系统设置 → 隐私与安全性」，在安全性区域找到 Mint，点击「仍要打开」并完成系统确认。详情参见 [Apple 官方说明](https://support.apple.com/zh-cn/102445)。受组织管理的设备可能限制此操作。
+
 ## 同一套源码
 
 Windows 现有 WPF 项目保留在 `src/MintOtp`。新增 `src/MintOtp.Desktop` 使用 Avalonia，能在 Windows 和 macOS 上编译，界面和行为来自同一份跨平台源码。它直接引用现有 `src/MintOtp.Core`，解析器、Base32 和 TOTP 没有复制，也没有另写一套算法。两个桌面入口链接同一份非敏感偏好 DTO 和设置存储代码。
@@ -55,8 +59,8 @@ Pop-Location
 ## 已验证与实机边界
 
 - 与 Windows 共用的解析 / TOTP / 随机密码核心逻辑。
-- 跨平台界面的 59 项回归，包括密码居中、点击字符复制、明文、置顶状态、关闭恢复、mini 六位 / 八位、最近账号、首次加密保存、批量切换、日志路径和更新按钮状态。
+- 跨平台界面的 65 项回归，包括密码居中、点击字符复制、明文、置顶状态、关闭恢复、mini 六位 / 八位、最近账号、首次加密保存、批量切换、日志路径和更新按钮状态。
 - Apple ARM64 Mach-O 架构、CodeDirectory 页面哈希、Info.plist / CodeResources / entitlements 槽位摘要，以及签名后 .NET bundle 全部条目的完整性。
 - 使用独立归档程序校验 DMG 的 UDIF 块与 CRC、HFS+ 目录、Applications 符号链接和主程序 0755 权限。
 
-渲染图位于 `artifacts/cross-platform-qa/`，来自 Windows 上的跨平台渲染测试，并非 Mac 实机截图。现有 Mac 远程连接不可达，尚未做 Finder 挂载、菜单栏、原生全局热键和系统剪贴板的 macOS 实机验收。代码结构、签名和磁盘映像校验不能替代这些检查。
+渲染图位于 `artifacts/cross-platform-qa/`，来自 Windows 上的跨平台渲染测试，并非 Mac 实机截图。已在 Apple 芯片 Mac 上用独立测试目录验证实际系统剪贴板、账号列表、加密保存与密码重设。本次临时签名通过 codesign 完整性验证，Gatekeeper 仍会拒绝未公证的应用。
