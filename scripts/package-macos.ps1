@@ -19,8 +19,18 @@ try {
     if (-not (Test-Path -LiteralPath $DmgTool)) { throw 'DMG packaging tool not found. Build scripts/dmg-pack first.' }
     $publish = Join-Path $projectRoot 'artifacts\macos-arm64\publish-single'
     if (-not $SkipPublish) {
+        $publish = Join-Path $projectRoot ('artifacts\macos-arm64\publish-' + [Guid]::NewGuid().ToString('N'))
+
         dotnet publish $desktopProject -c Release -r osx-arm64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=false -p:EnableCompressionInSingleFile=true -p:EnableSingleFileAnalyzer=false -p:DebugType=None -p:DebugSymbols=false -o $publish
         if ($LASTEXITCODE -ne 0) { throw 'macOS publish failed' }
+        # Some incremental .NET publishes leave native assets only in the RID output.
+        $nativeOutput = Join-Path $projectRoot 'src\MintOtp.Desktop\bin\Release\net8.0\osx-arm64'
+        foreach ($library in 'libAvaloniaNative.dylib', 'libHarfBuzzSharp.dylib', 'libSkiaSharp.dylib') {
+            $publishedLib = Join-Path $publish $library
+            if (-not (Test-Path -LiteralPath $publishedLib -PathType Leaf)) {
+                Copy-Item -LiteralPath (Join-Path $nativeOutput $library) -Destination $publishedLib
+            }
+        }
     }
     # Fresh staging prevents obsolete files from leaking into a later app version.
     $stage = Join-Path $projectRoot ('artifacts\macos-arm64\stage-' + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss-fff'))

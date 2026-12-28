@@ -60,6 +60,9 @@ function verifyMach(bytes, name, main = false) {
  }
 }
 
+for (const required of ['libAvaloniaNative.dylib', 'libHarfBuzzSharp.dylib', 'libSkiaSharp.dylib']) {
+ check(fs.existsSync(path.join(bundle, 'Contents/MacOS', required)), 'Missing native dependency: ' + required);
+}
 const executable = fs.readFileSync(path.join(bundle, 'Contents/MacOS/Mint'));
 verifyMach(executable, 'Mint', true);
 for (const entry of fs.readdirSync(path.join(bundle, 'Contents/MacOS'))) {
