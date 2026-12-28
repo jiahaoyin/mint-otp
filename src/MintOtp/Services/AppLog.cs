@@ -138,10 +138,20 @@ public sealed class DiagnosticLog
                     var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
                     if (!OperatingSystem.IsWindows())
                         options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-                    using var created = new FileStream(path, options);
-                    created.Write(key);
-                    created.Flush(flushToDisk: true);
-                    return key;
+                    // Publish a fully written key atomically. A second process that wins
+                    // the race owns the key, so the next attempt must read its file.
+                    string pending = path + "." + Guid.NewGuid().ToString("N") + ".pending";
+                    try
+                    {
+                        using (var created = new FileStream(pending, options))
+                        {
+                            created.Write(key);
+                            created.Flush(flushToDisk: true);
+                        }
+                        File.Move(pending, path, overwrite: false);
+                        return key;
+                    }
+                    finally { if (File.Exists(pending)) File.Delete(pending); }
                 }
                 catch (IOException) when (attempt < 4) { Thread.Sleep(20); }
             }

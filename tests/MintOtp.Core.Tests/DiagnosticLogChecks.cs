@@ -137,7 +137,12 @@ internal static class DiagnosticLogChecks
                 session.Write("session");
                 fingerprints.Add(session.Fingerprint("same-record"));
             });
-            Require(Directory.GetFiles(folder, "*.log").Length == 6 && fingerprints.Distinct().Count() == 1 && fingerprints.First() is not null);
+            int files = Directory.GetFiles(folder, "*.log").Length;
+            int missing = fingerprints.Count(value => value is null);
+            int distinct = fingerprints.Distinct().Count();
+            if (files != 6 || distinct != 1 || missing != 0)
+                throw new InvalidOperationException($"sessions={files}, distinct={distinct}, missing={missing}, keyBytes={new FileInfo(sharedKey).Length}");
+            Require(!Directory.EnumerateFiles(folder, "*.pending").Any());
         });
         test("A newly created fingerprint file may briefly be empty before the first write", () =>
         {
