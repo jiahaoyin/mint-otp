@@ -147,6 +147,104 @@ internal static class DiagnosticLogChecks
             withoutKey.Write("no-fingerprint");
             Require(withoutKey.Fingerprint("secret") is null && withoutKey.CanWrite);
         });
+        test("Archive and mirror failures use fallback and recover on the next write", () =>
+        {
+            string folder = Path.Combine(root, "resume");
+            string rescue = Path.Combine(root, "backup");
+            var resilient = new DiagnosticLog(folder, Path.Combine(root, "blocked-mirror"), "1.5.1", null, fallbackDirectory: rescue);
+            resilient.Write("ready");
+            using (new FileStream(Directory.GetFiles(folder, "*.log").Single(), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                resilient.Write("during-lock");
+                Require(resilient.CanWrite && resilient.FallbackAvailable && resilient.DirectoryPath == rescue);
+            }
+            resilient.Write("after-lock");
+            Require(resilient.DirectoryPath == folder && !resilient.FallbackAvailable);
+            Require(File.ReadAllLines(Directory.GetFiles(rescue, "*.log").Single()).Single().Contains("during-lock"));
+            Require(File.ReadAllLines(Directory.GetFiles(folder, "*.log").Single()).Last().Contains("after-lock"));
+        });
+        test("Serialization and invalid paths cannot break subsequent logging", () =>
+        {
+            var safe = new DiagnosticLog("invalid\0path", mirror, "1.5.1", "invalid\0key");
+            safe.Write("invalid", new { callback = (Action)(() => { }) });
+            safe.Write("still-running");
+            Require(safe.Fingerprint("input") is null && safe.CanWrite && safe.MirrorAvailable);
+        });
+        if (!OperatingSystem.IsWindows())
+        {
+            test("Unix logging preserves existing directory permissions and restricts newly created files", () =>
+            {
+                if (OperatingSystem.IsWindows()) return;
+                var folder = Path.Combine(root, "unix-mode");
+                Directory.CreateDirectory(folder);
+                var mode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupExecute;
+                File.SetUnixFileMode(folder, mode);
+                var key = Path.Combine(folder, "key");
+                var local = new DiagnosticLog(folder, null, "1.5.1", key);
+                local.Write("private");
+                Require(local.Fingerprint("demo") is not null && File.GetUnixFileMode(folder) == mode);
+                foreach (var file in Directory.GetFiles(folder))
+                    Require(File.GetUnixFileMode(file) == (UnixFileMode.UserRead | UnixFileMode.UserWrite));
+            });
+        }
+        test("Before UI initialization the first record is durable and startup failure survives on fallback", () =>
+        {
+            string startup = Path.Combine(root, "early");
+            Directory.CreateDirectory(startup);
+            File.WriteAllText(Path.Combine(startup, "Logs"), "blocked");
+            File.WriteAllText(Path.Combine(startup, "log-fingerprint.key"), "bad key");
+            const string secret = "sensitive@example.com--TestPassword!--JBSWY3DPEHPK3PXP";
+            var failure = new InvalidOperationException(secret, new UnauthorizedAccessException(secret));
+            try
+            {
+                AppLog.Run("ui-test", () =>
+                {
+                    Require(AppLog.CanWrite && AppLog.DirectoryPath == Path.Combine(startup, "Fallback"));
+                    Require(File.ReadAllLines(Directory.GetFiles(AppLog.DirectoryPath, "*.log").Single())[0].Contains("app.starting"));
+                    AppLog.StartupStep("window.create");
+                    throw failure;
+                }, startup);
+                Require(false);
+            }
+            catch (InvalidOperationException error) when (error == failure) { }
+            string[] records = File.ReadAllLines(Directory.GetFiles(AppLog.DirectoryPath, "*.log").Single());
+            Require(records.All(line => !line.Contains("TestPassword") && !line.Contains("sensitive@") && !line.Contains("JBSWY3DPEHPK3PXP")));
+            Require(!records.Any(line => line.Contains("app.started")));
+            using var failed = JsonDocument.Parse(records.Single(line => line.Contains("app.startup_failed")));
+            var entry = failed.RootElement;
+            Require(entry.GetProperty("data").GetProperty("stage").GetString() == "window.create");
+            Require(entry.GetProperty("error").GetProperty("cause").GetProperty("type").GetString() == typeof(UnauthorizedAccessException).FullName);
+            Require(entry.GetProperty("error").GetProperty("frames").GetArrayLength() > 0);
+        });
+        test("Exit before ready is a startup failure even without an exception", () =>
+        {
+            int code = AppLog.Run("ui-test", () => 0, Path.Combine(root, "premature"));
+            string logText = File.ReadAllText(Directory.GetFiles(AppLog.DirectoryPath, "*.log").Single());
+            Require(code != 0 && logText.Contains("app.startup_failed") && logText.Contains("exit_before_ready"));
+        });
+        test("No writable location still permits launch and reports failure", () =>
+        {
+            string blocked = Path.Combine(root, "nowhere");
+            File.WriteAllText(blocked, "blocked");
+            Require(AppLog.Run("ui-test", () => { AppLog.Ready(); return 0; }, blocked) == 0);
+            Require(!AppLog.CanWrite && AppLog.StorageStatus.Contains("不可写"));
+        });
+        test("Post-start exception is never recorded as startup failure", () =>
+        {
+            try
+            {
+                AppLog.Run("ui-test", () => { AppLog.Ready(); throw new IOException(); }, Path.Combine(root, "late"));
+            }
+            catch (IOException) { }
+            string logText = File.ReadAllText(Directory.GetFiles(AppLog.DirectoryPath, "*.log").Single());
+            Require(logText.Contains("app.started") && logText.Contains("app.runtime_failed") && !logText.Contains("app.startup_failed"));
+        });
+        test("A second instance exits normally without a spurious failure", () =>
+        {
+            int code = AppLog.Run("ui-test", () => { AppLog.Ready(redirected: true); return 0; }, Path.Combine(root, "secondary"));
+            string logText = File.ReadAllText(Directory.GetFiles(AppLog.DirectoryPath, "*.log").Single());
+            Require(code == 0 && logText.Contains("app.startup_redirected") && !logText.Contains("app.startup_failed"));
+        });
     }
 
     private static void Require(bool condition)

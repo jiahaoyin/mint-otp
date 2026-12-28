@@ -32,6 +32,7 @@ internal static class Program
         int exit = 1;
         window.Loaded += async (_, _) =>
         {
+            AppLog.Ready();
             ClipboardMonitor? monitor = null;
             DataObject? snapshot = null;
             uint lastTestSequence = 0;

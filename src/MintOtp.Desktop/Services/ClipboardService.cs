@@ -33,11 +33,12 @@ public sealed class ClipboardService : IDisposable
     public async Task ReadAsync(bool manual = true)
     {
         if (_disposed || _busy) return;
-        var clipboard = TopLevel.GetTopLevel(_window)?.Clipboard;
-        if (clipboard is null) return;
+        string? received = null;
         _busy = true;
         try
         {
+            var clipboard = TopLevel.GetTopLevel(_window)?.Clipboard;
+            if (clipboard is null) throw new NotSupportedException();
             long version = GetVersion();
             if (!manual && version >= 0 && (version == _version || version == _ownVersion)) return;
             string? text = await clipboard.TryGetTextAsync();
@@ -68,9 +69,9 @@ public sealed class ClipboardService : IDisposable
             // copy even when its text matches one we wrote earlier.
             if (!manual && version < 0 && (unchanged || text == _ownText)) return;
             AppLog.Write("clipboard.read_succeeded", new { version, characters = text.Length, manual });
-            TextReceived?.Invoke(text, manual);
+            received = text;
         }
-        catch (Exception ex) when (ex is ExternalException or InvalidOperationException or NotSupportedException)
+        catch (Exception ex)
         {
             string errorType = ex.GetType().FullName ?? ex.GetType().Name;
             if (_lastReadError != errorType)
@@ -78,20 +79,22 @@ public sealed class ClipboardService : IDisposable
                 AppLog.Write("clipboard.read_failed", new { manual }, ex);
                 _lastReadError = errorType;
             }
-            if (manual) StatusChanged?.Invoke("剪贴板暂时不可用，请重试");
+            if (manual) StatusChanged?.Invoke("系统剪贴板暂时不可用，仍可手动输入。");
         }
         finally { _busy = false; }
+        // A parser or window exception is not a native clipboard failure.
+        if (received is not null) TextReceived?.Invoke(received, manual);
     }
 
     public async Task<bool> CopyAsync(string text, bool clearAfter30Seconds)
     {
         if (_disposed || string.IsNullOrEmpty(text)) return false;
-        var clipboard = TopLevel.GetTopLevel(_window)?.Clipboard;
-        if (clipboard is null) { AppLog.Write("clipboard.write_failed", new { reason = "clipboard-unavailable" }); return false; }
         try
         {
-            _ownText = text;
+            var clipboard = TopLevel.GetTopLevel(_window)?.Clipboard;
+            if (clipboard is null) throw new NotSupportedException();
             await clipboard.SetTextAsync(text);
+            _ownText = text;
             _ownVersion = GetVersion();
             _version = _ownVersion;
             _lastText = text;
@@ -104,8 +107,11 @@ public sealed class ClipboardService : IDisposable
             AppLog.Write("clipboard.write_succeeded", new { clearAfter = clearAfter30Seconds });
             return true;
         }
-        catch (Exception ex) when (ex is ExternalException or InvalidOperationException or NotSupportedException)
-        { AppLog.Write("clipboard.write_failed", error: ex); return false; }
+        catch (Exception ex)
+        {
+            AppLog.Write("clipboard.write_failed", error: ex);
+            return false;
+        }
     }
     private async Task ClearLater(IClipboard clipboard, string expected, long version, CancellationToken token)
     {
@@ -119,9 +125,10 @@ public sealed class ClipboardService : IDisposable
             _ownVersion = _version = GetVersion();
             AppLog.Write("clipboard.delayed_clear_succeeded");
         }
-        catch (Exception ex) when (ex is OperationCanceledException or ExternalException or InvalidOperationException or NotSupportedException)
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception ex)
         {
-            if (ex is not OperationCanceledException) AppLog.Write("clipboard.delayed_clear_failed", error: ex);
+            AppLog.Write("clipboard.delayed_clear_failed", error: ex);
         }
     }
     private static long GetVersion()
