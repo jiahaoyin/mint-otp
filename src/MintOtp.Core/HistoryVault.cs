@@ -41,23 +41,45 @@ public sealed class HistoryVault(string directory)
 
     public bool IsConfigured => File.Exists(HeaderPath);
     public bool IsRecording => IsConfigured && (!File.Exists(ModePath) || File.ReadAllText(ModePath) == "on");
-    public static bool IsValidPassword(string password) => password.Length is >= 12 and <= 256;
+    public static bool IsValidPassword(string password) => password.Length is >= 6 and <= 256 && !string.IsNullOrWhiteSpace(password);
+    public bool HasRecovery => IsConfigured && ReadHeader().Recovery is not null;
+    public static string CreateRecoveryCode() => Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
 
-    public void Setup(string password)
+    private static string? RecoverySecret(string? email, string? code)
+    {
+        if (email is null && code is null) return null;
+        string address = email?.Trim().ToLowerInvariant() ?? "";
+        if (address.Length > 254 || !address.Contains('@') || !System.Net.Mail.MailAddress.TryCreate(address, out var parsed) ||
+            parsed.Address != address || code?.Trim() is not { Length: 32 } value || !value.All(Uri.IsHexDigit))
+            throw new ArgumentException("Invalid recovery details.");
+        return "MintOtp/recovery/v1/" + address + "/" + value.ToUpperInvariant();
+    }
+
+    public void ResetPassword(string email, string code, string newPassword)
+    {
+        if (!IsValidPassword(newPassword)) throw new ArgumentException("Invalid history password.");
+        var header = ReadHeader();
+        var recovery = header.Recovery ?? throw new CryptographicException("Recovery is not configured.");
+        string secret = RecoverySecret(email, code) ?? throw new CryptographicException();
+        using var key = Unwrap(header, secret, recovery.Salt, recovery.PrivateKey);
+        WriteHeader(key, newPassword, true, secret);
+    }
+
+    public void Setup(string password, string? email = null, string? recoveryCode = null)
     {
         if (!IsValidPassword(password)) throw new ArgumentException("Invalid history password length.");
         if (IsConfigured) throw new IOException("History is already configured.");
         using var key = RSA.Create(3072);
-        WriteHeader(key, password, overwrite: false);
+        WriteHeader(key, password, false, RecoverySecret(email, recoveryCode));
     }
 
     public void SetRecording(bool enabled) => AtomicWrite(ModePath, enabled ? "on"u8.ToArray() : "off"u8.ToArray(), true);
 
-    public void ChangePassword(string oldPassword, string newPassword)
+    public void ChangePassword(string oldPassword, string newPassword, string? email = null, string? recoveryCode = null)
     {
         if (!IsValidPassword(newPassword)) throw new ArgumentException("Invalid history password length.");
         using var key = ReadPrivateKey(oldPassword);
-        WriteHeader(key, newPassword, overwrite: true);
+        WriteHeader(key, newPassword, true, RecoverySecret(email, recoveryCode), ReadHeader().Recovery);
     }
 
     public int Capture(IReadOnlyList<ParsedAccount> accounts, string source) =>
@@ -120,10 +142,16 @@ public sealed class HistoryVault(string directory)
     {
         if (!IsValidPassword(password)) throw new CryptographicException("Invalid vault password.");
         var header = ReadHeader();
-        byte[] wrappingKey = Rfc2898DeriveBytes.Pbkdf2(password, header.Salt, Iterations, HashAlgorithmName.SHA256, 32);
+        return Unwrap(header, password, header.Salt, header.PrivateKey);
+    }
+
+    private static RSA Unwrap(Header header, string password, byte[] salt, Cipher cipher)
+    {
+        if (salt is not { Length: 32 } || cipher is null) throw new InvalidDataException();
+        byte[] wrappingKey = Rfc2898DeriveBytes.Pbkdf2(password, salt, Iterations, HashAlgorithmName.SHA256, 32);
         try
         {
-            byte[] privateKey = Decrypt(header.PrivateKey, wrappingKey, header.PublicKey);
+            byte[] privateKey = Decrypt(cipher, wrappingKey, header.PublicKey);
             try
             {
                 var rsa = RSA.Create();
@@ -141,7 +169,7 @@ public sealed class HistoryVault(string directory)
         finally { CryptographicOperations.ZeroMemory(wrappingKey); }
     }
 
-    private void WriteHeader(RSA key, string password, bool overwrite)
+    private void WriteHeader(RSA key, string password, bool overwrite, string? secret, Recovery? recovery = null)
     {
         byte[] salt = RandomNumberGenerator.GetBytes(32);
         byte[] publicKey = key.ExportSubjectPublicKeyInfo();
@@ -149,7 +177,14 @@ public sealed class HistoryVault(string directory)
         byte[] privateKey = key.ExportPkcs8PrivateKey();
         try
         {
-            var header = new Header(Schema, salt, publicKey, Encrypt(privateKey, wrappingKey, publicKey));
+            if (secret is not null)
+            {
+                byte[] recoverySalt = RandomNumberGenerator.GetBytes(32);
+                byte[] recoveryKey = Rfc2898DeriveBytes.Pbkdf2(secret, recoverySalt, Iterations, HashAlgorithmName.SHA256, 32);
+                try { recovery = new Recovery(recoverySalt, Encrypt(privateKey, recoveryKey, publicKey)); }
+                finally { CryptographicOperations.ZeroMemory(recoveryKey); }
+            }
+            var header = new Header(Schema, salt, publicKey, Encrypt(privateKey, wrappingKey, publicKey), recovery);
             AtomicWrite(HeaderPath, JsonSerializer.SerializeToUtf8Bytes(header), overwrite);
         }
         finally
@@ -202,7 +237,8 @@ public sealed class HistoryVault(string directory)
     }
 
     private sealed record Cipher(byte[] Nonce, byte[] Tag, byte[] Data);
-    private sealed record Header(int Version, byte[] Salt, byte[] PublicKey, Cipher PrivateKey);
+    private sealed record Recovery(byte[] Salt, Cipher PrivateKey);
+    private sealed record Header(int Version, byte[] Salt, byte[] PublicKey, Cipher PrivateKey, Recovery? Recovery = null);
     private sealed record Entry(int Version, byte[] WrappedKey, Cipher Cipher);
 
     public sealed class HistorySession : IDisposable

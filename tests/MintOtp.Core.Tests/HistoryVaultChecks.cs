@@ -67,6 +67,39 @@ internal static class HistoryVaultChecks
             Require(recent[0].Source == "after restart" && recent.Length == 100 && recent.Count(r => r.Original == Raw) == 1);
         });
 
+        test("Local recovery survives password changes, rejects mismatches and preserves encrypted entries", () =>
+        {
+            string directory = NewDirectory();
+            var vault = new HistoryVault(directory);
+            Require(!HistoryVault.IsValidPassword("12345") && HistoryVault.IsValidPassword("654321"));
+            vault.Setup(Password);
+            Require(!vault.HasRecovery);
+            vault.Capture(ClipboardParser.Parse(Raw).Accounts, "auto");
+            string path = Directory.GetFiles(Path.Combine(directory, "entries"), "*.entry").Single();
+            byte[] original = File.ReadAllBytes(path);
+            string code = HistoryVault.CreateRecoveryCode();
+            string email = "recovery@example.com";
+            vault.ChangePassword(Password, "654321", email, code);
+            Require(vault.HasRecovery);
+            vault.ChangePassword("654321", Updated);
+            foreach (var pair in new[] { ("wrong@example.com", code), (email, HistoryVault.CreateRecoveryCode()) })
+            {
+                try { vault.ResetPassword(pair.Item1, pair.Item2, "333333"); throw new InvalidOperationException(); }
+                catch (CryptographicException) { }
+            }
+            using (var valid = vault.Unlock(Updated)) Require(valid.Read().Records.Single().Original == Raw);
+            var reopened = new HistoryVault(directory);
+            reopened.ResetPassword("  RECOVERY@example.com ", code.ToLowerInvariant(), "333333");
+            RejectPassword(reopened, Updated);
+            using var session = reopened.Unlock("333333");
+            Require(session.Read().Records.Single().Original == Raw && File.ReadAllBytes(path).SequenceEqual(original));
+            string header = File.ReadAllText(Path.Combine(directory, "vault.json"));
+            Require(!header.Contains(email) && !header.Contains(code));
+            reopened.ChangePassword("333333", Password, email, HistoryVault.CreateRecoveryCode());
+            try { reopened.ResetPassword(email, code, Updated); throw new InvalidOperationException(); }
+            catch (CryptographicException) { }
+        });
+
         test("Vault opt-in, locked capture, correct password, full field search and encrypted storage", () =>
         {
             string directory = NewDirectory();

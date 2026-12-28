@@ -294,6 +294,14 @@ internal static class Program
             Check(records.Items.Count == 0, "History search filters nonmatches");
             search.Text = Secret;
             Check(records.Items.Count == 1, "Full secret is searchable in history");
+            var selectedRecord = (HistoryRecord)records.SelectedItem!;
+            Check(Find<TextBlock>(history, "RecordPassword").Text == selectedRecord.GeneratedPassword && selectedRecord.GeneratedPassword is not null, "Random password follows selection");
+            var otp = selectedRecord.Restore()!.Otp!;
+            Check(Find<TextBlock>(history, "LiveValue").Text == Totp.Generate(otp, DateTimeOffset.UtcNow), "Selected account shows a live code");
+            Click("RandomCopy");
+            Check(copied == selectedRecord.GeneratedPassword, "Selected random password copies");
+            Click("LiveCode");
+            Check(copied == Find<TextBlock>(history, "LiveValue").Text, "Live OTP copies");
             var copy = Find<StackPanel>(history, "DetailFields").Children.OfType<Button>()
                 .Single(button => ((TextBlock)button.Content).Text == "DemoHistory!");
             copy.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -301,6 +309,26 @@ internal static class Program
             search.Text = "vault@example.com";
             await Settle();
             Capture(history, "history-search.png");
+            Click("ChangeButton");
+            Find<PasswordBox>(history, "PasswordInput").Password = passphrase;
+            Find<PasswordBox>(history, "NewPassword").Password = Find<PasswordBox>(history, "ConfirmPassword").Password = "492870";
+            Find<CheckBox>(history, "EnableRecovery").IsChecked = true;
+            Find<CheckBox>(history, "EnableRecovery").RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+            Find<TextBox>(history, "RecoveryEmail").Text = "demo@example.com";
+            string recovery = Find<TextBox>(history, "IssuedCode").Text;
+            Find<CheckBox>(history, "SavedCode").IsChecked = true;
+            Click("Submit");
+            await WaitForChange(() => Find<Grid>(history, "Browser").IsVisible);
+            Check(vault.HasRecovery && recovery.Length == 32, "Existing vault can enroll recovery with a six-digit password");
+            Click("LockButton");
+            Click("Forgot");
+            Find<TextBox>(history, "RecoveryEmail").Text = "demo@example.com";
+            Find<PasswordBox>(history, "RecoveryCode").Password = recovery;
+            Find<PasswordBox>(history, "NewPassword").Password = Find<PasswordBox>(history, "ConfirmPassword").Password = "837294";
+            Click("Submit");
+            await WaitForChange(() => Find<Grid>(history, "Browser").IsVisible);
+            Check(records.Items.Count == 3 && Find<TextBlock>(history, "RecordPassword").Text == selectedRecord.GeneratedPassword,
+                "Reset keeps the selected account password and all records");
             Click("LockButton");
             Check(records.Items.Count == 0 && search.Text.Length == 0, "Lock clears history controls");
         }

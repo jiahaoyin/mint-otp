@@ -12,7 +12,7 @@ public sealed class RecentAccounts
         return accounts.Where(a => a.Otp is not null || a.HasEmailAndPassword)
             .DistinctBy(a => a.SourceText.Trim(), StringComparer.Ordinal)
             .Select((a, index) => new HistoryRecord(now.AddTicks(-index), a.Account, a.Fields.ToArray(),
-                a.SourceText, source, a.GeneratedPassword))
+                a.SourceText, source, a.GeneratedPassword ?? RandomPasswordGenerator.Generate()))
             .ToArray();
     }
 
