@@ -139,6 +139,18 @@ internal static class DiagnosticLogChecks
             });
             Require(Directory.GetFiles(folder, "*.log").Length == 6 && fingerprints.Distinct().Count() == 1 && fingerprints.First() is not null);
         });
+        test("A newly created fingerprint file may briefly be empty before the first write", () =>
+        {
+            string pending = Path.Combine(root, "pending-key");
+            using var creator = new FileStream(pending, FileMode.CreateNew, FileAccess.Write, FileShare.ReadWrite);
+            var initial = new DiagnosticLog(archive, null, "1.5.1", pending);
+            var reader = Task.Run(() => initial.Fingerprint("demo"));
+            Thread.Sleep(25);
+            creator.Write(new byte[32]);
+            creator.Flush(true);
+            creator.Dispose();
+            Require(reader.GetAwaiter().GetResult() is not null);
+        });
         test("Absent fingerprint permissions do not prevent writing the available mirror", () =>
         {
             string blockedKey = Path.Combine(root, "key-directory");

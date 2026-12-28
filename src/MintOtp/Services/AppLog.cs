@@ -127,6 +127,8 @@ public sealed class DiagnosticLog
                     if (File.Exists(path))
                     {
                         using var existing = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                        // On Unix a concurrent CreateNew is visible before the writer has flushed.
+                        if (existing.Length == 0 && attempt < 4) throw new IOException("Fingerprint initialization pending.");
                         if (existing.Length != 32) return null;
                         byte[] stored = new byte[32];
                         existing.ReadExactly(stored);
