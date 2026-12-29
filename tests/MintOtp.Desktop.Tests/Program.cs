@@ -15,6 +15,11 @@ internal static class Program
 {
     private const string Secret = "JBSWY3DPEHPK3PXP";
     private static int _checks;
+    private sealed class VaultClock : TimeProvider
+    {
+        public TimeSpan Offset;
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UtcNow + Offset;
+    }
 
     [STAThread]
     public static int Main(string[] args)
@@ -45,7 +50,8 @@ internal static class Program
                 string folder = Path.Combine(Environment.CurrentDirectory, "artifacts", "vault-ui", Guid.NewGuid().ToString("N"));
                 var store = (IUnlockTicketStore)typeof(MainWindow).Assembly.GetType("MintOtp.Services.PlatformUnlockStore")!
                     .GetMethod("Create")!.Invoke(null, [folder])!;
-                var vault = new HistoryVault(folder, store);
+                var clock = new VaultClock();
+                var vault = new HistoryVault(folder, store, clock);
                 window = new MainWindow(settings, vault);
                 app.MainWindow = window;
                 window.Show();
@@ -170,7 +176,10 @@ internal static class Program
                     AssertInside(Find<TextBlock>(window, "MiniPasswordValue"), miniPanel);
                     Capture(window, "mini-six-digits.png");
                     Check(!Find<Button>(window, "MiniExpand").IsVisible, "Mini hides credentials by default");
-                    settings.MiniAccountEnabled = true;
+                    var allowCredentials = Find<CheckBox>(window, "SettingMiniAccount");
+                    allowCredentials.IsChecked = true;
+                    allowCredentials.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+                    Check(settings.MiniAccountEnabled, "Settings checkbox enables mini credentials");
                     Invoke(window, "ParseInput", "first@example.com----DemoOne!----JBSWY3DPEHPK3PXP\nnext@example.com----DemoTwo!----JBSWY3DPEHPK3PXP", false);
                     string generated = Find<TextBlock>(window, "MiniPasswordValue").Text!;
                     Find<Button>(window, "MiniExpand").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -229,7 +238,7 @@ internal static class Program
                 Check(diagnostics.Contains("app.started") && !diagnostics.Contains("app.startup_failed"), "Native window reaches startup completion");
                 Check(diagnostics.Contains("input.parse_completed") && diagnostics.Contains("window.restoring"), "Normal UI operations produce persistent diagnostic records");
                 Check(!diagnostics.Contains(Secret) && !diagnostics.Contains("demo@example.com") && !diagnostics.Contains(heldPassword), "Diagnostics omit account, 2FA and generated password values");
-                await VerifyHistory(window, vault, folder, store);
+                await VerifyHistory(window, vault, folder, store, clock);
                 Check(store.Load() is null, "Manual lock clears Windows protected storage");
                 Console.WriteLine($"Desktop verification: {_checks} passed, 0 failed.");
                 result = 0;
@@ -254,7 +263,7 @@ internal static class Program
     }
     private static T Find<T>(FrameworkElement window, string name) where T : FrameworkElement => (T)window.FindName(name);
 
-    private static async Task VerifyHistory(MainWindow owner, HistoryVault vault, string folderForTest, IUnlockTicketStore storeForTest)
+    private static async Task VerifyHistory(MainWindow owner, HistoryVault vault, string folderForTest, IUnlockTicketStore storeForTest, VaultClock clock)
     {
         const string passphrase = "Demo vault test phrase";
         var copied = "";
@@ -361,6 +370,15 @@ internal static class Program
         var reopened = (HistoryPanel)host.Content!;
         await WaitForChange(() => Find<Grid>(reopened, "Browser").IsVisible);
         Check(Find<ListBox>(reopened, "Records").Items.Count == 3, "Account tab resumes without asking again");
+        clock.Offset = TimeSpan.FromHours(23.99);
+        Check(vault.IsUnlocked && Find<Grid>(reopened, "Browser").IsVisible, "History remains visible before 24 hours");
+        clock.Offset = TimeSpan.FromHours(24);
+        await WaitForChange(() => !Find<Grid>(reopened, "Browser").IsVisible);
+        Check(!vault.IsUnlocked && storeForTest.Load() is null && Find<ListBox>(reopened, "Records").Items.Count == 0,
+            "Open account page clears details and protected ticket at 24 hours");
+        Find<PasswordBox>(reopened, "PasswordInput").Password = "837294";
+        Find<Button>(reopened, "Submit").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await WaitForChange(() => Find<Grid>(reopened, "Browser").IsVisible);
         Find<Button>(reopened, "LockButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Find<Button>(owner, "AccountBack").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Find<Button>(owner, "RecentTab").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

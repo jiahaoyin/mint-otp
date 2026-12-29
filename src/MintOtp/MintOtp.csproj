@@ -9,7 +9,7 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <AssemblyName>MintOtp</AssemblyName>
     <RootNamespace>MintOtp</RootNamespace>
-    <Version>1.5.1</Version>
+    <Version>1.5.2</Version>
     <Product>Mint 验证码助手</Product>
     <Description>在本机解析账号和生成 2FA 验证码的剪贴板助手</Description>
     <ApplicationManifest>app.manifest</ApplicationManifest>

@@ -367,7 +367,7 @@ public partial class MainWindow : Window
         _settings.CloseToTray = SettingCloseToTray.IsChecked == true; _settings.ClearClipboardAfter30Seconds = SettingClear.IsChecked == true;
         Topmost = _settings.AlwaysOnTop; UpdatePin(); UpdateMonitor(); SaveSettings();
     }
-    private void SaveSettings() { if (!SettingsStore.Save(_settings)) SetStatus("偏好本次生效，但未能保存", true); }
+    private void SaveSettings() { if (!AppLog.IsTestMode && !SettingsStore.Save(_settings)) SetStatus("偏好本次生效，但未能保存", true); }
     private void OnClosing(object? sender, WindowClosingEventArgs args)
     {
         AppLog.Write("window.closing", new { disposed = _disposed, closeToTray = _settings.CloseToTray, reason = args.CloseReason.ToString() });

@@ -10,7 +10,12 @@ internal static class PlatformUnlockStore
 {
     public static IUnlockTicketStore? Create(string folder)
     {
-        if (OperatingSystem.IsMacOS()) return new LoginKeychain();
+        if (OperatingSystem.IsMacOS())
+        {
+            // Each vault has a separate keychain entry, including isolated test profiles.
+            byte[] path = System.Text.Encoding.UTF8.GetBytes(Path.GetFullPath(folder));
+            return new LoginKeychain("vault-" + Convert.ToHexString(SHA256.HashData(path)));
+        }
 #if WINDOWS
         if (OperatingSystem.IsWindows()) return new WindowsTicket(Path.Combine(folder, "unlock.dpapi"));
 #endif
@@ -44,16 +49,15 @@ internal static class PlatformUnlockStore
 #endif
 
     // Pass the ticket to Security.framework in memory, never via a command line.
-    private sealed class LoginKeychain : IUnlockTicketStore
+    private sealed class LoginKeychain(string account) : IUnlockTicketStore
     {
         private const string Security = "/System/Library/Frameworks/Security.framework/Security";
         private const string Service = "app.mintotp.desktop.unlock";
-        private const string Account = "vault-v1";
         private const int NotFound = -25300;
 
         public byte[]? Load()
         {
-            int status = SecKeychainFindGenericPassword(0, Service.Length, Service, Account.Length, Account,
+            int status = SecKeychainFindGenericPassword(0, Service.Length, Service, account.Length, account,
                 out int length, out nint data, out nint item);
             if (status != 0) return null;
             try
@@ -68,14 +72,14 @@ internal static class PlatformUnlockStore
 
         public void Save(byte[] ticket)
         {
-            int status = SecKeychainAddGenericPassword(0, Service.Length, Service, Account.Length, Account,
+            int status = SecKeychainAddGenericPassword(0, Service.Length, Service, account.Length, account,
                 ticket.Length, ticket, 0);
             if (status != 0) throw new CryptographicException("Keychain unavailable.");
         }
 
         public void Clear()
         {
-            int status = SecKeychainFindGenericPassword(0, Service.Length, Service, Account.Length, Account,
+            int status = SecKeychainFindGenericPassword(0, Service.Length, Service, account.Length, account,
                 0, 0, out nint item);
             if (status == NotFound) return;
             if (status != 0) throw new CryptographicException("Keychain unavailable.");

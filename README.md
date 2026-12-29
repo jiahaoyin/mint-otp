@@ -2,7 +2,7 @@
 
 Windows / macOS Apple Silicon 剪贴板 2FA 助手。复制密钥，即可查看动态验证码、提取账号字段、生成随机密码。支持窗口置顶和 mini 悬浮模式，所有处理在本机完成，无需账号登录。
 
-Windows 与 macOS Apple 芯片当前版本为 [**1.5.1**](https://github.com/jiahaoyin/mint-otp/releases/tag/v1.5.1)。设置中的「加密历史」可以保存并搜索完整 2FA 密钥、账号和密码。固定目录的运行诊断日志跨版本保留。启动后会联网检查更新，断网仍可使用。
+Windows 与 macOS Apple 芯片当前版本为 [**1.5.2**](https://github.com/jiahaoyin/mint-otp/releases/tag/v1.5.2)。设置中的「加密历史」可以保存并搜索完整 2FA 密钥、账号和密码。固定目录的运行诊断日志跨版本保留。启动后会联网检查更新，断网仍可使用。
 
 ![Windows 主界面，使用公开演示数据](docs/images/windows-main.png)
 
@@ -28,7 +28,7 @@ Windows 便携版与轻量版：
 ./scripts/package-windows.ps1
 ```
 
-输出至 `dist/1.5.1/便携版/MintOtp.exe` 和 `dist/1.5.1/轻量版/MintOtp.exe`。便携版自带运行环境，轻量版需要 .NET 8 Desktop Runtime x64。使用 Windows 10/11 x64，升级前先从托盘菜单退出旧版。
+输出至 `dist/1.5.2/便携版/MintOtp.exe` 和 `dist/1.5.2/轻量版/MintOtp.exe`。便携版自带运行环境，轻量版需要 .NET 8 Desktop Runtime x64。使用 Windows 10/11 x64，升级前先从托盘菜单退出旧版。
 
 Apple Silicon Mac：
 
@@ -36,7 +36,7 @@ Apple Silicon Mac：
 bash scripts/package-macos.sh
 ```
 
-生成 `dist/macOS/Mint-1.5.1-AppleSilicon.dmg`，打开后把 Mint 拖到 Applications。Mac 包使用临时签名，尚未公证。首次启动若提示无法验证开发者，请核对来源和 SHA-256，再到「系统设置 → 隐私与安全性」中对 Mint 点「仍要打开」。安装包自带运行环境。Mac 入口与 Windows 共用 `MintOtp.Core`。完整构建方式、签名和实机验证见 [MACOS.md](MACOS.md)。
+生成 `dist/macOS/Mint-1.5.2-AppleSilicon.dmg`，打开后把 Mint 拖到 Applications。Mac 包使用临时签名，尚未公证。首次启动若提示无法验证开发者，请核对来源和 SHA-256，再到「系统设置 → 隐私与安全性」中对 Mint 点「仍要打开」。安装包自带运行环境。Mac 入口与 Windows 共用 `MintOtp.Core`。完整构建方式、签名和实机验证见 [MACOS.md](MACOS.md)。
 
 完整目录、测试和改动约定见 [CONTRIBUTING.md](CONTRIBUTING.md)，版本记录见 [CHANGELOG.md](CHANGELOG.md)。
 

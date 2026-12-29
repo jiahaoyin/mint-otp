@@ -1,6 +1,6 @@
 # Mint for macOS · Apple Silicon
 
-打包输出为 `dist/macOS/Mint-1.5.1-AppleSilicon.dmg`。最低 macOS 11，面向 Apple M 系列芯片。DMG 内含 `Mint.app` 与 `/Applications` 拖放安装链接，自带 .NET 运行环境。
+打包输出为 `dist/macOS/Mint-1.5.2-AppleSilicon.dmg`。最低 macOS 11，面向 Apple M 系列芯片。DMG 内含 `Mint.app` 与 `/Applications` 拖放安装链接，自带 .NET 运行环境。
 
 诊断日志保存在 `~/Library/Logs/MintOtp`，写入失败时改用 `~/Library/Application Support/MintOtp/Logs`。启用后的加密历史保存在 `~/Library/Application Support/MintOtp/Vault`。这些位置独立于 `Mint.app`。如果窗口打不开，在 Finder 按 `Command + Shift + G` 输入日志目录，在最新日志中搜索 `app.startup_failed` 或查看最后一条 `app.startup_stage`。
 

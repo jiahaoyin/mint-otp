@@ -69,7 +69,8 @@ Dispatcher.UIThread.Post(async () =>
         await Task.Delay(50);
         Check((await clipboard.TryGetTextAsync()) is { Length: 6 } copiedCode && copiedCode.All(char.IsAsciiDigit), "Mini code click copies six unspaced digits");
         Check(!window.FindControl<Button>("MiniExpand")!.IsVisible, "Mini hides credentials by default");
-        settings.MiniAccountEnabled = true;
+        window.FindControl<ToggleSwitch>("SettingMiniAccount")!.IsChecked = true;
+        Check(settings.MiniAccountEnabled, "Settings switch enables mini credentials");
         window.ParseText("first@example.com----DemoOne!----JBSWY3DPEHPK3PXP\nnext@example.com----DemoTwo!----JBSWY3DPEHPK3PXP");
         string generated = window.FindControl<TextBlock>("MiniPasswordValue")!.Text!;
         window.FindControl<Button>("MiniExpand")!.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));

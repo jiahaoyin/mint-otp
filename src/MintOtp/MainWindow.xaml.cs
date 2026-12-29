@@ -324,7 +324,7 @@ public partial class MainWindow : Window
     }
     private void SaveSettings()
     {
-        if (!SettingsStore.Save(_settings)) SetStatus("偏好暂时无法保存，本次使用仍然生效。", true);
+        if (!AppLog.IsTestMode && !SettingsStore.Save(_settings)) SetStatus("偏好暂时无法保存，本次使用仍然生效。", true);
     }
     private void UpdatePin()
     {
