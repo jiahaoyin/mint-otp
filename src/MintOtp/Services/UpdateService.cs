@@ -1,6 +1,4 @@
 using System;
-using System.ComponentModel;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
@@ -20,23 +18,41 @@ public sealed record UpdateInfo(string Tag, Version Version, string AssetName, s
 public sealed class UpdateController(UpdateService service, Action<string, bool, bool> display)
 {
     private UpdateInfo? _available;
+    private SignedPackage? _package;
     private bool _busy;
+    private (int Revision, string? Risk)? _confirmed;
+    private CancellationTokenSource? _reminder;
+    public bool CanInstall => _package is not null;
+    public bool CanDefer => _available is not null && !_busy;
 
     public async Task CheckAsync(bool manual = false)
     {
         if (_busy) return;
         _busy = true;
         _available = null;
+        _package = null;
+        _confirmed = null;
+        _reminder?.Cancel();
         display("正在检查 GitHub Release…", false, false);
         string status;
         try
         {
-            // Keep client creation and system proxy discovery off the startup/UI thread.
             _available = await Task.Run(() => service.CheckAsync());
             if (_available is { } update)
             {
-                status = $"发现 {update.Tag} · {update.Size / 1024d / 1024d:0.0} MB";
                 AppLog.Write("update.available", new { update.Tag, update.AssetName, update.Size });
+                if (!manual && service.RemainingDelay(update) is { } delay)
+                {
+                    _available = null;
+                    Schedule(delay);
+                    status = $"已推迟 {update.Tag} 的提醒，可随时手动检查。";
+                }
+                else
+                {
+                    _package = await Task.Run(() => service.CachedPackage(update));
+                    status = _package is null ? $"发现 {update.Tag} · {update.Size / 1024d / 1024d:0.0} MB"
+                        : $"已校验 {update.Tag}，可以安装。";
+                }
             }
             else
             {
@@ -46,6 +62,7 @@ public sealed class UpdateController(UpdateService service, Action<string, bool,
         }
         catch (Exception error)
         {
+            _available = null;
             AppLog.Write("update.check_failed", new { manual }, error);
             status = error is PlatformNotSupportedException ? "当前平台不支持在线更新" :
                 manual ? "检查失败，请稍后重试" : "暂时无法检查更新";
@@ -56,28 +73,80 @@ public sealed class UpdateController(UpdateService service, Action<string, bool,
 
     public async Task DownloadAsync()
     {
-        if (_busy || _available is not { } update) return;
+        if (_busy || _available is not { } update || _package is not null) return;
         _busy = true;
         display("正在下载并校验更新…", false, false);
         string status;
         try
         {
-            string path = await service.DownloadAsync(update);
-            status = $"已下载到 Downloads · {update.AssetName}";
-            UpdateService.Reveal(path);
+            _package = await Task.Run(() => service.DownloadSignedAsync(update));
+            status = $"{update.Tag} 已校验。安装会退出并重新启动 Mint。";
         }
         catch (Exception error)
         {
             AppLog.Write("update.download_failed", error: error);
             status = error switch
             {
-                InvalidDataException or CryptographicException => "文件校验未通过，请重新检查更新",
+                InvalidDataException or CryptographicException or FormatException => "更新包或发布签名校验未通过，请重新检查更新",
                 UnauthorizedAccessException or IOException => "保存失败，请检查下载目录权限和可用空间",
                 _ => "下载失败，请检查网络后重试"
             };
         }
         finally { _busy = false; }
         display(status, true, true);
+    }
+
+    public async Task InstallAsync(Func<string?> warning, Func<int> revision, Action exit)
+    {
+        if (_busy || _package is not { } package) return;
+        int initial = revision();
+        string? risk = warning();
+        if (risk != null && _confirmed != (initial, risk))
+        {
+            _confirmed = (initial, risk);
+            display(risk + "。请先保存，确认放弃请再点「安装并重启」。", true, true);
+            return;
+        }
+        _busy = true;
+        display("正在准备安装，校验完成后自动重启…", false, false);
+        try
+        {
+            await UpdateInstaller.PrepareAsync(package, () => revision() == initial && warning() == risk);
+            exit();
+        }
+        catch (Exception error)
+        {
+            _busy = false;
+            _confirmed = null;
+            AppLog.Write("update.handoff_failed", error: error);
+            display(error is OperationCanceledException ? "当前资料有变化，请确认后重新安装。" :
+                OperatingSystem.IsMacOS() ? "准备失败，请将 Mint.app 放到可写的应用程序目录，再检查安装包。" :
+                "准备失败，请检查安装包、应用目录写入权限和可用空间。", true, true);
+        }
+    }
+
+    public void RemindLater()
+    {
+        if (_busy || _available is not { } update) return;
+        var delay = TimeSpan.FromHours(24);
+        bool saved = service.Defer(update, delay);
+        _available = null;
+        _confirmed = null;
+        Schedule(delay);
+        display(saved ? "24 小时后提醒。手动检查可提前继续。" : "本次运行已推迟提醒。", true, false);
+    }
+
+    private async void Schedule(TimeSpan delay)
+    {
+        _reminder?.Cancel();
+        using var timer = _reminder = new CancellationTokenSource();
+        try
+        {
+            await Task.Delay(delay, timer.Token);
+            await CheckAsync();
+        }
+        catch (OperationCanceledException) when (timer.IsCancellationRequested) { }
+        finally { if (_reminder == timer) _reminder = null; }
     }
 }
 
@@ -127,7 +196,7 @@ public sealed class UpdateService
         _ => throw new PlatformNotSupportedException()
     };
 
-    private void Validate(UpdateInfo update)
+    internal void Validate(UpdateInfo update)
     {
         string expected = AssetName(update.Version);
         if (update.Version <= Version.Parse(CurrentVersion) ||
@@ -171,7 +240,7 @@ public sealed class UpdateService
         CancellationToken cancellation = default)
     {
         Validate(update);
-        string downloads = _downloads ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+        string downloads = Path.GetDirectoryName(DownloadPath(update))!;
         if (!Path.IsPathFullyQualified(downloads)) throw new DirectoryNotFoundException();
         Directory.CreateDirectory(downloads);
         string target = Path.Combine(downloads, update.AssetName);
@@ -222,17 +291,75 @@ public sealed class UpdateService
         }
     }
 
-    public static void Reveal(string path)
+    internal string DownloadPath(UpdateInfo update) => Path.Combine(
+        _downloads ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads"),
+        update.AssetName);
+
+    internal async Task<SignedPackage> DownloadSignedAsync(UpdateInfo update)
+    {
+        Validate(update);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        byte[] signature = await (_client ?? SharedClient.Value).GetByteArrayAsync(update.DownloadUrl + ".sig", timeout.Token);
+        if (signature.Length != 64) throw new InvalidDataException("Invalid release signature length.");
+        var package = new SignedPackage(update, Convert.ToBase64String(signature));
+        package.VerifySignature();
+        string file = await DownloadAsync(update).ConfigureAwait(false);
+        package.Verify(file);
+        string sidecar = file + ".sig";
+        string pending = sidecar + "." + Guid.NewGuid().ToString("N");
+        try
+        {
+            await using (var output = new FileStream(pending, FileMode.CreateNew, FileAccess.Write))
+                await output.WriteAsync(signature).ConfigureAwait(false);
+            File.Move(pending, sidecar, overwrite: true);
+        }
+        finally { if (File.Exists(pending)) File.Delete(pending); }
+        return package;
+    }
+
+    internal SignedPackage? CachedPackage(UpdateInfo update)
     {
         try
         {
-            var info = OperatingSystem.IsWindows()
-                ? new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), $"/select,\"{path}\"")
-                : new ProcessStartInfo("/usr/bin/open") { ArgumentList = { "-R", path } };
-            using var process = Process.Start(info);
+            Validate(update);
+            string file = DownloadPath(update);
+            if (!File.Exists(file) || !File.Exists(file + ".sig") || new FileInfo(file + ".sig").Length != 64) return null;
+            var package = new SignedPackage(update, Convert.ToBase64String(File.ReadAllBytes(file + ".sig")));
+            package.Verify(file);
+            return package;
         }
-        catch (Exception error) when (error is Win32Exception or InvalidOperationException or IOException)
-        { AppLog.Write("update.reveal_failed", error: error); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or CryptographicException or InvalidDataException)
+        { return null; }
+    }
+
+    private string ReminderFile => Path.Combine(_downloads ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "MintOtp", "update-reminder");
+
+    internal bool Defer(UpdateInfo update, TimeSpan delay)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(ReminderFile)!);
+            File.WriteAllText(ReminderFile, update.Tag + "|" + DateTimeOffset.UtcNow.Add(delay).ToUnixTimeSeconds());
+            return true;
+        }
+        catch (Exception e) when (e is UnauthorizedAccessException or IOException) { return false; }
+    }
+
+    internal TimeSpan? RemainingDelay(UpdateInfo update)
+    {
+        try
+        {
+            if (!File.Exists(ReminderFile) || new FileInfo(ReminderFile).Length > 128) return null;
+            var fields = File.ReadAllText(ReminderFile).Split('|');
+            if (fields.Length == 2 && fields[0] == update.Tag && long.TryParse(fields[1], out long until))
+            {
+                long seconds = until - DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                if (seconds is > 0 and <= 86400) return TimeSpan.FromSeconds(seconds);
+            }
+        }
+        catch (Exception e) when (e is UnauthorizedAccessException or IOException) { }
+        return null;
     }
 
     private sealed class ReleaseDto

@@ -119,6 +119,35 @@ internal static class UpdateChecks
             Expect<OperationCanceledException>(() => service.DownloadAsync(info, cancellation: new(true)).GetAwaiter().GetResult());
             Require(File.ReadAllText(target) == "preserve" && Directory.GetFiles(downloads).Length == 1);
         });
+        test("Deferral persists for this tag, manual checking bypasses it and a newer release is independent", () =>
+        {
+            var info = Check(Release())!;
+            Require(service.Defer(info, TimeSpan.FromHours(24)));
+            var restarted = new UpdateService(http, "1.5.1", true, downloads);
+            Require(restarted.RemainingDelay(info)?.TotalHours is > 23 and <= 24);
+            Require(restarted.RemainingDelay(info with { Tag = "v1.5.3" }) is null);
+            var updates = new UpdateController(restarted, (_, _, _) => { });
+            updates.CheckAsync().GetAwaiter().GetResult();
+            Require(!updates.CanDefer && !updates.CanInstall);
+            updates.CheckAsync(true).GetAwaiter().GetResult();
+            Require(updates.CanDefer && !updates.CanInstall);
+            Require(service.Defer(info, TimeSpan.FromSeconds(-10)) && service.RemainingDelay(info) is null);
+        });
+        test("An untrusted release signature is rejected before the executable is fetched or replaced", () =>
+        {
+            var update = Check(Release())!;
+            int requests = 0;
+            using var fake = new HttpClient(new Handler(request =>
+            {
+                requests++;
+                Require(request.RequestUri!.AbsoluteUri == update.DownloadUrl + ".sig");
+                return new(HttpStatusCode.OK) { Content = new ByteArrayContent(new byte[64]) };
+            }));
+            var verifier = new UpdateService(fake, "1.5.1", true, downloads);
+            Expect<CryptographicException>(() => verifier.DownloadSignedAsync(update).GetAwaiter().GetResult());
+            Require(requests == 1 && File.ReadAllText(verifier.DownloadPath(update)) == "preserve");
+            Require(verifier.CachedPackage(update) is null);
+        });
     }
 
     private static void Require(bool condition)

@@ -6,7 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>Mint</AssemblyName>
     <RootNamespace>MintOtp.Desktop</RootNamespace>
-    <Version>1.5.2</Version>
+    <Version>1.5.3</Version>
     <ApplicationIcon Condition="$([MSBuild]::IsOSPlatform('Windows'))">Assets\Mint.ico</ApplicationIcon>
     <Product>Mint 验证码助手</Product>
     <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
@@ -21,6 +21,7 @@
     <Compile Include="..\MintOtp\Services\PlatformUnlockStore.cs" Link="Shared\PlatformUnlockStore.cs" />
     <Compile Include="..\MintOtp\Services\HistoryStorage.cs" Link="Shared\HistoryStorage.cs" />
     <Compile Include="..\MintOtp\Services\UpdateService.cs" Link="Shared\UpdateService.cs" />
+    <Compile Include="..\MintOtp\Services\UpdateInstaller.cs" Link="Shared\UpdateInstaller.cs" />
     <PackageReference Include="Avalonia.Desktop" Version="11.3.23" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.23" />
     <AvaloniaResource Include="Assets\**" />

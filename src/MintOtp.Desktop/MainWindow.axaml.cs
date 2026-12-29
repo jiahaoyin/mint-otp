@@ -22,6 +22,16 @@ public partial class MainWindow : Window
     private double _accountWidth, _accountHeight, _accountMinWidth, _accountMinHeight;
     private PixelPoint _accountPosition;
     private readonly UpdateController _updates;
+    private bool _unsavedBatch;
+    private int _recognitionRevision;
+
+    private string? RestartWarning()
+    {
+        if (_recent.Items.Length > 0) return $"有 {_recent.Items.Length} 条最近账号仅在内存中，重启后会清空";
+        if (_unsavedBatch || !string.IsNullOrWhiteSpace(InputText.Text)) return "有未保存的资料，重启后会清空";
+        if (_accounts.Count > 0 || _standalonePassword is not null) return "重启会清空当前界面的验证码和临时随机密码";
+        return null;
+    }
     private readonly DispatcherTimer _clock = new() { Interval = TimeSpan.FromMilliseconds(150) };
     private readonly DispatcherTimer _statusTimer = new() { Interval = TimeSpan.FromSeconds(4) };
     private ClipboardService? _clipboard;
@@ -46,8 +56,12 @@ public partial class MainWindow : Window
         _updates = new UpdateController(new UpdateService(), (status, canCheck, canDownload) =>
         {
             UpdateStatusText.Text = status;
+            if (canCheck && canDownload && !SettingsPanel.IsVisible)
+                SetStatus(status);
             CheckUpdateButton.IsEnabled = canCheck;
             DownloadUpdateButton.IsEnabled = canDownload;
+            DownloadUpdateButton.Content = _updates?.CanInstall == true ? "安装并重启" : "下载更新";
+            LaterUpdateButton.IsVisible = _updates?.CanDefer == true;
         });
         _settings = settings;
         _history = history;
@@ -93,9 +107,15 @@ public partial class MainWindow : Window
             ParseText("hello@example.com-MintDemo2026!--JBSWY3DPEHPK3PXP----backup@example.com-区域：US-备用字符ABC");
         else if (_settings.MonitorClipboard) _ = _clipboard.ReadAsync();
         AppLog.Ready();
+        Dispatcher.UIThread.Post(UpdateInstaller.SignalReady, DispatcherPriority.Background);
         RefreshLogStatus();
         if (!AppLog.CanWrite) SetStatus(AppLog.StorageStatus, true);
-        if (!AppLog.IsTestMode) _ = _updates.CheckAsync();
+        if (UpdateInstaller.Recovered)
+        {
+            UpdateStatusText.Text = "更新失败，已恢复旧版。";
+            SetStatus("更新失败，已恢复旧版。", true);
+        }
+        else if (!AppLog.IsTestMode) _ = _updates.CheckAsync();
     }
 
     public bool ParseText(string text, bool automatic = false)
@@ -127,6 +147,8 @@ public partial class MainWindow : Window
         _accounts = result.Accounts.Select(RandomPasswordGenerator.OnRecognition).ToArray();
         UpdateMiniCredentials();
         bool historySaved = HistoryStorage.Capture(_history, _recent, _accounts, automatic);
+        _recognitionRevision++;
+        _unsavedBatch = !historySaved;
         _historyPanel?.OnCaptured();
         int index = selected is null ? 0 : result.Accounts.ToList().IndexOf(selected);
         _currentFingerprint = fingerprint;
@@ -496,7 +518,12 @@ public partial class MainWindow : Window
         RefreshAccountTabs();
     }
     private async void CheckUpdate_Click(object? sender, RoutedEventArgs args) => await _updates.CheckAsync(manual: true);
-    private async void DownloadUpdate_Click(object? sender, RoutedEventArgs args) => await _updates.DownloadAsync();
+    private async void DownloadUpdate_Click(object? sender, RoutedEventArgs args)
+    {
+        if (_updates.CanInstall) await _updates.InstallAsync(RestartWarning, () => _recognitionRevision, () => Exit_Click(this, new RoutedEventArgs()));
+        else await _updates.DownloadAsync();
+    }
+    private void LaterUpdate_Click(object? sender, RoutedEventArgs args) => _updates.RemindLater();
     private void Minimize_Click(object? sender, RoutedEventArgs args) => WindowState = WindowState.Minimized;
     private void Close_Click(object? sender, RoutedEventArgs args) => Close();
     private void Exit_Click(object? sender, RoutedEventArgs args) { if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop) desktop.Shutdown(); }
@@ -537,6 +564,8 @@ public partial class MainWindow : Window
         _recent.Clear();
         _fromVault = false;
         _accounts = Array.Empty<ParsedAccount>(); _current = null; _lastSecond = -1;
+        _recognitionRevision++;
+        _unsavedBatch = false;
         _miniOpen = false; UpdateMiniCredentials();
         _currentFingerprint = null;
         _standalonePassword = null; UpdateRandomPassword();

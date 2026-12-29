@@ -60,6 +60,7 @@
     <StackPanel Orientation="Horizontal" Spacing="8">
      <Button x:Name="CheckUpdateButton" Content="检查更新" Click="CheckUpdate_Click" />
      <Button x:Name="DownloadUpdateButton" Content="下载更新" Click="DownloadUpdate_Click" IsEnabled="False" />
+     <Button x:Name="LaterUpdateButton" Click="LaterUpdate_Click" Content="稍后提醒" IsVisible="False" />
     </StackPanel>
     <Border Height="1" Background="#303B41" Margin="0,8" />
     <TextBlock Text="快捷键" FontWeight="SemiBold" Margin="0,8" />
@@ -67,7 +68,7 @@
     <TextBlock Text="⌃⌥C            复制当前验证码" Classes="muted" />
     <TextBlock Text="⌘Enter       解析输入框（Windows 用 Ctrl）" Classes="muted" />
     <TextBlock x:Name="HotkeyStatus" Foreground="#F5C985" FontSize="11" TextWrapping="Wrap" />
-    <TextBlock Text="MINT / 1.5.2" Classes="muted" Margin="0,24,0,4" />
+    <TextBlock Text="MINT / 1.5.3" Classes="muted" Margin="0,24,0,4" />
     <Button Content="退出应用" Click="Exit_Click" HorizontalAlignment="Left" Foreground="#F5C985" Margin="0,12" />
    </StackPanel></ScrollViewer></Border>
    <Border x:Name="AccountPage" Grid.RowSpan="3" Background="#101417" IsVisible="False">

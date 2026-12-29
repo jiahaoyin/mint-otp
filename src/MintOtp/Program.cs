@@ -6,7 +6,7 @@ namespace MintOtp;
 internal static class Program
 {
     [STAThread]
-    public static int Main() => AppLog.Run("windows-wpf", Start);
+    public static int Main(string[] args) => UpdateInstaller.IsWorker(args) ? UpdateInstaller.RunWorker() : AppLog.Run("windows-wpf", Start);
 
     private static int Start()
     {

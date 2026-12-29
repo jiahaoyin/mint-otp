@@ -1,6 +1,6 @@
 # Mint for macOS · Apple Silicon
 
-打包输出为 `dist/macOS/Mint-1.5.2-AppleSilicon.dmg`。最低 macOS 11，面向 Apple M 系列芯片。DMG 内含 `Mint.app` 与 `/Applications` 拖放安装链接，自带 .NET 运行环境。
+打包输出为 `dist/macOS/Mint-1.5.3-AppleSilicon.dmg`。最低 macOS 11，面向 Apple M 系列芯片。DMG 内含 `Mint.app` 与 `/Applications` 拖放安装链接，自带 .NET 运行环境。
 
 诊断日志保存在 `~/Library/Logs/MintOtp`，写入失败时改用 `~/Library/Application Support/MintOtp/Logs`。启用后的加密历史保存在 `~/Library/Application Support/MintOtp/Vault`。这些位置独立于 `Mint.app`。如果窗口打不开，在 Finder 按 `Command + Shift + G` 输入日志目录，在最新日志中搜索 `app.startup_failed` 或查看最后一条 `app.startup_stage`。
 
@@ -16,7 +16,7 @@
 
 Windows 现有 WPF 项目保留在 `src/MintOtp`。新增 `src/MintOtp.Desktop` 使用 Avalonia，能在 Windows 和 macOS 上编译，界面和行为来自同一份跨平台源码。它直接引用现有 `src/MintOtp.Core`，解析器、Base32 和 TOTP 没有复制，也没有另写一套算法。两个桌面入口链接同一份非敏感偏好 DTO 和设置存储代码。
 
-macOS 适配覆盖剪贴板版本检查、全局快捷键、Dock / 菜单栏恢复、窗口置顶和文件路径。主窗口打开后会在后台检查 GitHub 正式版，点击「下载更新」才下载并校验 DMG，不会自动安装或上传账号资料。
+macOS 适配覆盖剪贴板版本检查、全局快捷键、Dock / 菜单栏恢复、窗口置顶和文件路径。主窗口打开后会在后台检查 GitHub 正式版，点击「下载更新」才下载并校验 DMG，确认「安装并重启」后替换应用或上传账号资料。
 
 ## 使用
 
@@ -64,3 +64,8 @@ Pop-Location
 - 使用独立归档程序校验 DMG 的 UDIF 块与 CRC、HFS+ 目录、Applications 符号链接和主程序 0755 权限。
 
 渲染图位于 `artifacts/cross-platform-qa/`，来自 Windows 上的跨平台渲染测试，并非 Mac 实机截图。已在 Apple 芯片 Mac 上用独立测试目录验证实际系统剪贴板、账号列表、加密保存与密码重设。本次临时签名通过 codesign 完整性验证，Gatekeeper 仍会拒绝未公证的应用。
+
+
+## 应用内升级
+
+从 1.5.3 起，升级由两端共用的更新程序监督。Mac 在用户确认时将已签名镜像只读挂载，检查应用签名、标识与版本，在同卷交换新旧应用，并等待新窗口启动确认。目录无写权限、应用名称已更改或直接从 DMG 运行时，请先将 Mint.app 安装在可写的应用程序目录。应用内更新签名与 Apple Developer ID 和公证是两套独立机制。

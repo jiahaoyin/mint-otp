@@ -8,6 +8,7 @@ public static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        if (UpdateInstaller.IsWorker(args)) return UpdateInstaller.RunWorker();
         if (args.Contains("--self-test", StringComparer.Ordinal))
         {
             var parsed = Core.ClipboardParser.Parse("demo@example.com-Pass!--JBSWY3DPEHPK3PXP---其他字符");

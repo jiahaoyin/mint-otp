@@ -2,7 +2,7 @@
 
 Windows / macOS Apple Silicon 剪贴板 2FA 助手。复制密钥，即可查看动态验证码、提取账号字段、生成随机密码。支持窗口置顶和 mini 悬浮模式，所有处理在本机完成，无需账号登录。
 
-Windows 与 macOS Apple 芯片当前版本为 [**1.5.2**](https://github.com/jiahaoyin/mint-otp/releases/tag/v1.5.2)。设置中的「加密历史」可以保存并搜索完整 2FA 密钥、账号和密码。固定目录的运行诊断日志跨版本保留。启动后会联网检查更新，断网仍可使用。
+Windows 与 macOS Apple 芯片当前版本为 [**1.5.3**](https://github.com/jiahaoyin/mint-otp/releases/tag/v1.5.3)。设置中的「加密历史」可以保存并搜索完整 2FA 密钥、账号和密码。固定目录的运行诊断日志跨版本保留。启动后会联网检查更新，断网仍可使用。
 
 ![Windows 主界面，使用公开演示数据](docs/images/windows-main.png)
 
@@ -28,7 +28,7 @@ Windows 便携版与轻量版：
 ./scripts/package-windows.ps1
 ```
 
-输出至 `dist/1.5.2/便携版/MintOtp.exe` 和 `dist/1.5.2/轻量版/MintOtp.exe`。便携版自带运行环境，轻量版需要 .NET 8 Desktop Runtime x64。使用 Windows 10/11 x64，升级前先从托盘菜单退出旧版。
+输出至 `dist/1.5.3/便携版/MintOtp.exe` 和 `dist/1.5.3/轻量版/MintOtp.exe`。便携版自带运行环境，轻量版需要 .NET 8 Desktop Runtime x64。使用 Windows 10/11 x64，升级前先从托盘菜单退出旧版。
 
 Apple Silicon Mac：
 
@@ -36,7 +36,7 @@ Apple Silicon Mac：
 bash scripts/package-macos.sh
 ```
 
-生成 `dist/macOS/Mint-1.5.2-AppleSilicon.dmg`，打开后把 Mint 拖到 Applications。Mac 包使用临时签名，尚未公证。首次启动若提示无法验证开发者，请核对来源和 SHA-256，再到「系统设置 → 隐私与安全性」中对 Mint 点「仍要打开」。安装包自带运行环境。Mac 入口与 Windows 共用 `MintOtp.Core`。完整构建方式、签名和实机验证见 [MACOS.md](MACOS.md)。
+生成 `dist/macOS/Mint-1.5.3-AppleSilicon.dmg`，打开后把 Mint 拖到 Applications。Mac 包使用临时签名，尚未公证。首次启动若提示无法验证开发者，请核对来源和 SHA-256，再到「系统设置 → 隐私与安全性」中对 Mint 点「仍要打开」。安装包自带运行环境。Mac 入口与 Windows 共用 `MintOtp.Core`。完整构建方式、签名和实机验证见 [MACOS.md](MACOS.md)。
 
 完整目录、测试和改动约定见 [CONTRIBUTING.md](CONTRIBUTING.md)，版本记录见 [CHANGELOG.md](CHANGELOG.md)。
 
@@ -113,7 +113,13 @@ Windows 数据在 `%LOCALAPPDATA%\MintOtp\Vault`，macOS 数据在 `~/Library/Ap
 
 ## 在线更新
 
-主窗口就绪后，Mint 在后台向 `api.github.com/repos/jiahaoyin/mint-otp/releases/latest` 查询最新正式版。可在「设置 → 在线更新」重新检查。只有点击「下载更新」才会下载本平台的 EXE 或 DMG。下载完成后按发布信息核对文件大小与 SHA-256，成功后保存到用户的 `Downloads` 目录并定位文件。安装由你手动完成，校验失败会保留已有文件。
+主窗口就绪后，Mint 在后台向 GitHub 检查最新正式版。进入「设置 → 在线更新」可随时手动检查。1.5.2 及更早的版本升级到 1.5.3 仍需手动安装一次。1.5.3 起可使用内置更新器升级到后续带签名的版本。
+
+1. 点击「下载更新」后，Mint 校验发布签名、文件大小和 SHA-256。可在下载前或下载后点「稍后提醒」，24 小时内自动检查会暂缓该版本的提醒。手动检查可提前继续。同一版本已校验的包保留在下载目录，再次检查可直接安装。
+2. 点击「安装并重启」。如果存在只在当前会话中的账号、临时密码或未保存输入，先保存所需资料，确认放弃后再点击一次。新版会替换原位置的 Windows 便携版 EXE 或 Mac 的 Mint.app。请将程序放在自己有写权限的本地目录，Mac 需先把 Mint.app 从 DMG 拖到「应用程序」。
+3. 新版需在 45 秒内由主窗口响应，并继续运行 3.5 秒。新版启动失败、超时或在观察期间退出时，更新程序会尝试自动恢复并启动旧版。升级不搬动账号库和偏好。完成后的旧程序保存在应用同目录的隐藏备份文件夹内。
+
+正式发布时，在当前 Windows 发布账号下执行 `pwsh -File scripts/sign-updates.ps1 -Version 1.5.3 -Folder <发布目录>`，将两份安装包与各自的同名 `.sig` 资产一起上传。签名覆盖 UTF-8 文件名、一个 LF 和小写 SHA-256 十六进制摘要。签名工具使用发布机当前 Windows 用户保护的 ECDSA P-256 密钥，应用只内置公钥。后续发布需保留签名密钥。
 
 检查更新时会发送普通网络请求及 Mint 版本号。应用不会上传日志、剪贴板内容、账号资料、历史或指纹。网络不可用不影响解析和验证码生成。
 
