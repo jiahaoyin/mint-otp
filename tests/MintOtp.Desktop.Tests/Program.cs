@@ -320,12 +320,17 @@ internal static class Program
             Check(records.Items.Count == 3 && ((HistoryRecord)records.Items[0]).Account == "vault@example.com", "Locked capture precedes imported records");
             search.Text = "no such record";
             Check(records.Items.Count == 0, "History search filters nonmatches");
+            var selectionTime = DateTimeOffset.UtcNow;
             search.Text = Secret;
             Check(records.Items.Count == 1, "Full secret is searchable in history");
             var selectedRecord = (HistoryRecord)records.SelectedItem!;
             Check(Find<TextBlock>(history, "RecordPassword").Text == selectedRecord.GeneratedPassword && selectedRecord.GeneratedPassword is not null, "Random password follows selection");
             var otp = selectedRecord.Restore()!.Otp!;
-            Check(Find<TextBlock>(history, "LiveValue").Text == Totp.Generate(otp, DateTimeOffset.UtcNow), "Selected account shows a live code");
+            var assertionTime = DateTimeOffset.UtcNow;
+            string? displayedCode = Find<TextBlock>(history, "LiveValue").Text;
+            // The UI may render on the preceding TOTP interval while the test awaits layout.
+            Check(displayedCode == Totp.Generate(otp, assertionTime) ||
+                displayedCode == Totp.Generate(otp, selectionTime), "Selected account shows a live code");
             Click("RandomCopy");
             Check(copied == selectedRecord.GeneratedPassword, "Selected random password copies");
             Click("LiveCode");

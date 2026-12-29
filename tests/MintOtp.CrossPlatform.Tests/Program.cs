@@ -163,13 +163,18 @@ Dispatcher.UIThread.Post(async () =>
             var search = history.FindControl<TextBox>("SearchInput")!;
             var records = history.FindControl<ListBox>("Records")!;
             Check(records.Items.Count == 3 && ((HistoryRecord)records.Items[0]!).Account == "vault@example.com", "Locked capture precedes imported records");
+            var selectionTime = DateTimeOffset.UtcNow;
             search.Text = "DemoHistory!";
             await Task.Delay(100);
             Check(records.Items.Count == 1, "History search finds the complete credential record");
             var selectedRecord = (HistoryRecord)records.SelectedItem!;
             Check(history.FindControl<TextBlock>("RecordPassword")!.Text == selectedRecord.GeneratedPassword && selectedRecord.GeneratedPassword is not null, "Random password follows selection");
             var otp = selectedRecord.Restore()!.Otp!;
-            Check(history.FindControl<TextBlock>("LiveValue")!.Text == Totp.Generate(otp, DateTimeOffset.UtcNow), "Selected account shows a live code");
+            var assertionTime = DateTimeOffset.UtcNow;
+            string? displayedCode = history.FindControl<TextBlock>("LiveValue")!.Text;
+            // The UI may render on the preceding TOTP interval while the test awaits layout.
+            Check(displayedCode == Totp.Generate(otp, assertionTime) ||
+                displayedCode == Totp.Generate(otp, selectionTime), "Selected account shows a live code");
             Click("RandomCopy");
             Check(copied == selectedRecord.GeneratedPassword, "Selected random password copies");
             Click("LiveCode");
