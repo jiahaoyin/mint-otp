@@ -3,73 +3,116 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Input;
-using System.Windows.Threading;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Media;
+using Avalonia.Threading;
 using MintOtp.Core;
 using MintOtp.Services;
 
-namespace MintOtp;
+namespace MintOtp.Desktop;
 
-public partial class HistoryWindow : Window
+public partial class HistoryPanel : UserControl
 {
     private readonly HistoryVault _vault;
+    private readonly Action? _back, _onLocked;
     private readonly RecentAccounts? _recent;
     private readonly bool _recentOnly;
     private readonly Action<ParsedAccount>? _restore;
     private bool _memoryView, _pendingRefresh;
     private readonly Func<string, Task<bool>> _copy;
     private readonly CancellationTokenSource _closing = new();
-    private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(5) };
+    private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(1) };
     private HistoryVault.HistorySession? _session;
     private HistoryRecord[] _records = [];
-    private long _lastActivity;
+    private bool _expired;
     private int _unreadable;
     private bool _busy, _changing, _closed, _resetting;
     private readonly DispatcherTimer _codeTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly System.Collections.Generic.Dictionary<HistoryRecord, string> _legacyPasswords = new();
     private TotpProfile? _selectedOtp;
 
-    public HistoryWindow(HistoryVault vault, Func<string, Task<bool>> copy, RecentAccounts? recent = null,
-        bool recentOnly = false, Action<ParsedAccount>? restore = null)
+    public HistoryPanel() : this(HistoryStorage.ForCurrentUser(), _ => Task.FromResult(false)) { }
+
+    public HistoryPanel(HistoryVault vault, Func<string, Task<bool>> copy, RecentAccounts? recent = null,
+        bool recentOnly = false, Action<ParsedAccount>? restore = null, Action? back = null, Action? onLocked = null)
     {
         InitializeComponent();
         _vault = vault;
+        _back = back;
+        _onLocked = onLocked;
         _recent = recent;
         _recentOnly = recentOnly;
         _restore = restore;
-        if (recentOnly) Title = "Mint · 最近账号";
+
         _copy = copy;
         _codeTimer.Tick += (_, _) => UpdateLiveCode();
-        _timer.Tick += (_, _) =>
+        _timer.Tick += (_, _) => CheckExpiration();
+        DetachedFromVisualTree += (_, _) => DisposePanel();
+        Loaded += (_, _) =>
         {
-            if (!_busy && _session is not null &&
-                Environment.TickCount64 - _lastActivity >= TimeSpan.FromMinutes(5).TotalMilliseconds)
-                Lock();
+            if (_closed) return;
+            _timer.Start();
+            if (_memoryView) SearchInput.Focus();
+            else if (_vault.IsConfigured) ResumeSession();
+            else PasswordInput.Focus();
         };
-        PreviewMouseDown += (_, _) => Touch();
-        PreviewMouseWheel += (_, _) => Touch();
-        PreviewKeyDown += (_, args) => { Touch(); if (args.Key == Key.Escape && !_busy) { Lock(); args.Handled = true; } };
-        Closed += (_, _) =>
-        {
-            _closed = true;
-            _closing.Cancel();
-            _timer.Stop();
-            ClearQuickDetails();
-            if (!_busy) { Lock(); _closing.Dispose(); }
-        };
-        Loaded += (_, _) => { if (_memoryView) SearchInput.Focus(); else PasswordInput.Focus(); };
         if (recentOnly && !vault.IsConfigured && recent is not null)
         {
             _memoryView = true;
             Present(new HistoryLoad(recent.Items, 0));
         }
         else ShowGate();
-        _timer.Start();
     }
 
-    private void Touch() => _lastActivity = Environment.TickCount64;
+    public void DisposePanel()
+    {
+        if (_closed) return;
+        _closed = true;
+        _closing.Cancel();
+        _timer.Stop();
+        ClearQuickDetails();
+        if (!_busy) { Lock(); _closing.Dispose(); }
+    }
+
+    public void CheckExpiration()
+    {
+        if (!_closed && _session is not null && !_vault.IsUnlocked)
+        {
+            if (_busy) { _expired = true; Browser.IsVisible = false; }
+            else { Lock(); _onLocked?.Invoke(); }
+        }
+    }
+
+    private async void ResumeSession()
+    {
+        if (_busy || _closed || _session is not null) return;
+        SetBusy(true);
+        try
+        {
+            var data = await Task.Run<(HistoryVault.HistorySession Session, HistoryLoad Data)?>(() =>
+            {
+                var session = _vault.Resume();
+                if (session is null) return null;
+                try { return (Session: session, Data: session.Read(_closing.Token)); }
+                catch { session.Dispose(); throw; }
+            });
+            if (data is null || _closed || !_vault.IsUnlocked)
+            {
+                data?.Session.Dispose();
+                if (!_closed) { Status.Text = ""; PasswordInput.Focus(); }
+                return;
+            }
+            _session = data.Value.Session;
+            Present(data.Value.Data);
+        }
+        catch (Exception error) when (HistoryStorage.IsStorageError(error)) { Status.Text = "无法恢复解锁，请输入密码。"; }
+        catch (OperationCanceledException) when (_closed) { }
+        finally { SetBusy(false); }
+    }
+
     private void Release() { _session?.Dispose(); _session = null; _records = []; }
     private void Lock()
     {
@@ -83,6 +126,7 @@ public partial class HistoryWindow : Window
         SearchInput.Text = "";
         DetailFields.Children.Clear();
         DetailTitle.Text = "";
+        RestoreButton.IsVisible = false;
         Status.Text = "";
         ShowGate();
         if (!_closed) PasswordInput.Focus();
@@ -91,40 +135,40 @@ public partial class HistoryWindow : Window
     private void ShowGate()
     {
         bool setup = !_vault.IsConfigured;
-        Gate.Visibility = Visibility.Visible;
-        Browser.Visibility = Visibility.Collapsed;
+        Gate.IsVisible = true;
+        Browser.IsVisible = false;
         bool recovery = false;
         try { recovery = _vault.HasRecovery; }
         catch (Exception error) when (HistoryStorage.IsStorageError(error)) { Status.Text = "无法读取找回设置。"; }
         EnableRecovery.IsChecked = SavedCode.IsChecked = false;
-        RecoveryEmail.Text = IssuedCode.Text = RecoveryCode.Password = "";
-        Forgot.Visibility = recovery && !_changing ? Visibility.Visible : Visibility.Collapsed;
-        EnableRecovery.Visibility = setup || _changing ? Visibility.Visible : Visibility.Collapsed;
-        RecoveryPanel.Visibility = Visibility.Collapsed;
-        PasswordInput.Visibility = Visibility.Visible;
-        PasswordCaption.Visibility = Visibility.Visible;
+        RecoveryEmail.Text = IssuedCode.Text = RecoveryCode.Text = "";
+        Forgot.IsVisible = recovery && !_changing;
+        EnableRecovery.IsVisible = setup || _changing;
+        RecoveryPanel.IsVisible = false;
+        PasswordInput.IsVisible = true;
+        PasswordCaption.IsVisible = true;
         GateTitle.Text = _changing ? "修改专属密码" : setup ? "启用加密历史" : "解锁加密历史";
         GateDescription.Text = _changing ? "输入当前密码和新密码。只设置找回时，新密码可与当前密码相同。"
             : setup ? $"将本次会话的 {_recent?.Items.Length ?? 0} 条记录和今后识别的账号、密码、随机密码及 2FA 加密保存在本机。密码至少 6 位，可用纯数字。建议启用找回。"
-            : "输入专属密码，查看和搜索已保存的记录。";
+            : "解锁后 24 小时内免输密码。点击「锁定」可立即结束。";
         PasswordCaption.Text = _changing ? "当前密码" : "专属密码";
-        NewPasswordPanel.Visibility = setup || _changing ? Visibility.Visible : Visibility.Collapsed;
+        NewPasswordPanel.IsVisible = setup || _changing;
         NewPasswordCaption.Text = _changing ? "新密码" : "再次输入专属密码";
-        ConfirmPasswordPanel.Visibility = _changing ? Visibility.Visible : Visibility.Collapsed;
-        CancelChange.Visibility = _changing ? Visibility.Visible : Visibility.Collapsed;
+        ConfirmPasswordPanel.IsVisible = _changing;
+        CancelChange.IsVisible = _changing;
         Submit.Content = _changing ? "保存新密码" : setup ? "启用并解锁" : "解锁";
-        PasswordInput.Password = "";
-        NewPassword.Password = "";
-        ConfirmPassword.Password = "";
+        PasswordInput.Text = "";
+        NewPassword.Text = "";
+        ConfirmPassword.Text = "";
     }
 
     private void RecoveryToggle_Click(object sender, RoutedEventArgs args)
     {
         bool show = EnableRecovery.IsChecked == true;
-        RecoveryPanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        IssuedCode.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        SavedCode.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        RecoveryCode.Visibility = Visibility.Collapsed;
+        RecoveryPanel.IsVisible = show;
+        IssuedCode.IsVisible = show;
+        SavedCode.IsVisible = show;
+        RecoveryCode.IsVisible = false;
         RecoveryHint.Text = "请单独保存下方恢复码。找回时需同时输入邮箱和恢复码，仅本机核对。";
         IssuedCode.Text = show ? HistoryVault.CreateRecoveryCode() : "";
         SavedCode.IsChecked = false;
@@ -136,21 +180,21 @@ public partial class HistoryWindow : Window
         _resetting = true;
         GateTitle.Text = "重设专属密码";
         GateDescription.Text = "在本机核对预设邮箱和恢复码。新密码至少 6 位，原有记录会保留。";
-        PasswordInput.Password = "";
+        PasswordInput.Text = "";
         NewPasswordCaption.Text = "新密码";
         RecoveryHint.Text = "设置时保存的 32 位恢复码";
         Submit.Content = "重设并解锁";
         Status.Text = "";
-        PasswordInput.Visibility = Visibility.Collapsed;
-        PasswordCaption.Visibility = Visibility.Collapsed;
-        Forgot.Visibility = Visibility.Collapsed;
-        IssuedCode.Visibility = Visibility.Collapsed;
-        SavedCode.Visibility = Visibility.Collapsed;
-        NewPasswordPanel.Visibility = Visibility.Visible;
-        ConfirmPasswordPanel.Visibility = Visibility.Visible;
-        CancelChange.Visibility = Visibility.Visible;
-        RecoveryPanel.Visibility = Visibility.Visible;
-        RecoveryCode.Visibility = Visibility.Visible;
+        PasswordInput.IsVisible = false;
+        PasswordCaption.IsVisible = false;
+        Forgot.IsVisible = false;
+        IssuedCode.IsVisible = false;
+        SavedCode.IsVisible = false;
+        NewPasswordPanel.IsVisible = true;
+        ConfirmPasswordPanel.IsVisible = true;
+        CancelChange.IsVisible = true;
+        RecoveryPanel.IsVisible = true;
+        RecoveryCode.IsVisible = true;
         RecoveryEmail.Focus();
     }
 
@@ -165,14 +209,14 @@ public partial class HistoryWindow : Window
             Status.Text = "找不到原加密库，请确认目录。";
             return;
         }
-        string password = PasswordInput.Password;
-        string newPassword = NewPassword.Password;
-        string confirm = ConfirmPassword.Password;
+        string password = PasswordInput.Text ?? "";
+        string newPassword = NewPassword.Text ?? "";
+        string confirm = ConfirmPassword.Text ?? "";
         Status.Text = "";
         bool resetting = _resetting;
         bool enroll = EnableRecovery.IsChecked == true && (setup || _changing);
         string? email = enroll || resetting ? RecoveryEmail.Text ?? "" : null;
-        string? code = resetting ? RecoveryCode.Password ?? "" : enroll ? IssuedCode.Text : null;
+        string? code = resetting ? RecoveryCode.Text ?? "" : enroll ? IssuedCode.Text : null;
         if ((enroll || resetting) && string.IsNullOrWhiteSpace(email)) { Status.Text = "请填写用于找回的邮箱。"; return; }
         if (enroll && SavedCode.IsChecked != true) { Status.Text = "请先单独保存恢复码并勾选确认。"; return; }
         if ((setup && (!HistoryVault.IsValidPassword(password) || password != newPassword)) ||
@@ -181,8 +225,8 @@ public partial class HistoryWindow : Window
             Status.Text = "请使用至少 6 位的密码，并确认两次输入一致。";
             return;
         }
-        PasswordInput.Password = NewPassword.Password = ConfirmPassword.Password = "";
-        RecoveryCode.Password = "";
+        PasswordInput.Text = NewPassword.Text = ConfirmPassword.Text = "";
+        RecoveryCode.Text = "";
         string unlockPassword = _changing || resetting ? newPassword : password;
         bool changing = _changing;
         SetBusy(true);
@@ -194,7 +238,7 @@ public partial class HistoryWindow : Window
             {
                 if (resetting) _vault.ResetPassword(email!, code!, newPassword);
                 else if (changing) _vault.ChangePassword(password, newPassword, email, code);
-                var session = _vault.Unlock(unlockPassword);
+                var session = _vault.UnlockForDay(unlockPassword);
                 try
                 {
                     int saved = _vault.Capture(pending);
@@ -203,7 +247,7 @@ public partial class HistoryWindow : Window
                 catch { session.Dispose(); throw; }
             });
             if (result.Saved == pending.Length) _recent?.Clear();
-            if (_closed) { result.Session.Dispose(); return; }
+            if (_closed || !_vault.IsUnlocked) { result.Session.Dispose(); return; }
             Release();
             _session = result.Session;
             _resetting = _changing = false;
@@ -222,17 +266,17 @@ public partial class HistoryWindow : Window
     {
         _records = _recentOnly ? RecentAccounts.Latest(result.Records) : result.Records;
         BrowserTitle.Text = _recentOnly ? "最近账号" : "加密历史";
-        SaveRecentButton.Visibility = _memoryView ? Visibility.Visible : Visibility.Collapsed;
-        CaptureButton.Visibility = !_memoryView ? Visibility.Visible : Visibility.Collapsed;
-        LockButton.Visibility = !_memoryView ? Visibility.Visible : Visibility.Collapsed;
-        ChangeButton.Visibility = !_memoryView ? Visibility.Visible : Visibility.Collapsed;
-        Refresh.Visibility = !_memoryView ? Visibility.Visible : Visibility.Collapsed;
+        SaveRecentButton.IsVisible = _memoryView;
+        CaptureButton.IsVisible = !_memoryView;
+        LockButton.IsVisible = !_memoryView;
+        ChangeButton.IsVisible = !_memoryView;
+        Refresh.IsVisible = !_memoryView;
         _unreadable = result.UnreadableCount;
-        Gate.Visibility = Visibility.Collapsed;
-        Browser.Visibility = Visibility.Visible;
+        Gate.IsVisible = false;
+        Browser.IsVisible = true;
         UpdateFilter();
         if (!_memoryView) UpdateRecording();
-        if (!automatic) { SearchInput.Focus(); Touch(); }
+        if (!automatic) SearchInput.Focus();
     }
 
     private void SetBusy(bool busy)
@@ -242,6 +286,7 @@ public partial class HistoryWindow : Window
         Submit.IsEnabled = Refresh.IsEnabled = LockButton.IsEnabled = ChangeButton.IsEnabled = CaptureButton.IsEnabled = CancelChange.IsEnabled = !busy;
         if (busy) Status.Text = "正在处理…";
         if (_closed && !busy) { Lock(); _closing.Dispose(); }
+        else if (!busy && _expired) { _expired = false; Lock(); _onLocked?.Invoke(); }
         else if (!busy && _pendingRefresh) { _pendingRefresh = false; OnCaptured(); }
     }
 
@@ -262,7 +307,8 @@ public partial class HistoryWindow : Window
         try
         {
             var data = await Task.Run(() => session.Read(_closing.Token));
-            if (!_closed) Present(data, automatic);
+            if (!_closed && _vault.IsUnlocked) Present(data, automatic);
+            else if (!_closed) _expired = true;
         }
         catch (Exception error) when (HistoryStorage.IsStorageError(error)) { Status.Text = "无法读取历史记录。"; }
         catch (OperationCanceledException) when (_closed) { }
@@ -287,7 +333,14 @@ public partial class HistoryWindow : Window
     }
 
     private void Search_Changed(object sender, TextChangedEventArgs args) => UpdateFilter();
-    private void Lock_Click(object sender, RoutedEventArgs args) => Lock();
+    private void Lock_Click(object sender, RoutedEventArgs args) => ManualLock();
+    private void ManualLock()
+    {
+        if (_busy) return;
+        _vault.ForgetUnlock();
+        Lock();
+        _onLocked?.Invoke();
+    }
     private void Change_Click(object sender, RoutedEventArgs args) { _changing = true; Lock(); }
     private void Cancel_Click(object sender, RoutedEventArgs args) { _changing = false; Lock(); }
 
@@ -314,12 +367,12 @@ public partial class HistoryWindow : Window
         ClearQuickDetails();
         DetailFields.Children.Clear();
         DetailTitle.Text = "选择一条记录";
-        RestoreButton.Visibility = Visibility.Collapsed;
+        RestoreButton.IsVisible = false;
         if ((!_memoryView && _session is null) || Records.SelectedItem is not HistoryRecord record) return;
-        RestoreButton.Visibility = _restore is not null ? Visibility.Visible : Visibility.Collapsed;
+        RestoreButton.IsVisible = _restore is not null;
         DetailTitle.Text = record.Subtitle;
-        QuickDetails.Visibility = Visibility.Visible;
-        DetailScroll.ScrollToTop();
+        QuickDetails.IsVisible = true;
+        DetailScroll.Offset = default;
         _selectedOtp = record.Restore()?.Otp;
         UpdateLiveCode();
         if (_selectedOtp is not null) _codeTimer.Start();
@@ -343,7 +396,7 @@ public partial class HistoryWindow : Window
         _codeTimer.Stop();
         _selectedOtp = null;
         LiveValue.Text = RecordPassword.Text = "";
-        QuickDetails.Visibility = Visibility.Collapsed;
+        QuickDetails.IsVisible = false;
     }
 
     private void UpdateLiveCode()
@@ -372,7 +425,6 @@ public partial class HistoryWindow : Window
     private async Task CopyDetail(string value)
     {
         if (_closed || (!_memoryView && _session is null) || string.IsNullOrEmpty(value)) return;
-        Touch();
         bool copied = await _copy(value);
         if (!_closed && (_memoryView || _session is not null)) Status.Text = copied ? "已复制" : "剪贴板暂不可用";
     }
@@ -382,7 +434,7 @@ public partial class HistoryWindow : Window
         if (_busy || (!_memoryView && _session is null) || Records.SelectedItem is not HistoryRecord record) return;
         if (record.Restore() is not { } account) { Status.Text = "无法重新解析，可在这里复制原始记录。"; return; }
         _restore?.Invoke(account with { GeneratedPassword = PasswordFor(record) });
-        Close();
+        _back?.Invoke();
     }
 
     private void AddField(string label, string value)
@@ -392,9 +444,10 @@ public partial class HistoryWindow : Window
         var button = new Button
         {
             Content = new TextBlock { Text = value, TextWrapping = TextWrapping.Wrap },
-            Style = (Style)FindResource("CopyTextButton"), ToolTip = "点击复制"
+            Classes = { "copyText" }, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch
         };
-        System.Windows.Automation.AutomationProperties.SetName(button, "复制" + label);
+        ToolTip.SetTip(button, "点击复制");
+        Avalonia.Automation.AutomationProperties.SetName(button, "复制" + label);
         button.Click += async (_, _) =>
         {
             await CopyDetail(value);
@@ -407,7 +460,7 @@ public partial class HistoryWindow : Window
         if (args.Key == Key.Enter)
         {
             args.Handled = true;
-            Submit_Click(sender, new RoutedEventArgs());
+            Submit_Click(sender, new RoutedEventArgs(Button.ClickEvent));
         }
     }
 }

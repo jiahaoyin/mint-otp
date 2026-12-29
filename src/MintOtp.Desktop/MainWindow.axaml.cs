@@ -17,7 +17,10 @@ public partial class MainWindow : Window
     private readonly AppSettings _settings;
     private readonly HistoryVault? _history;
     private readonly RecentAccounts _recent = new();
-    private HistoryWindow? _historyWindow;
+    private HistoryPanel? _historyPanel;
+    private bool _returnToSettings, _fromVault, _miniOpen;
+    private double _accountWidth, _accountHeight, _accountMinWidth, _accountMinHeight;
+    private PixelPoint _accountPosition;
     private readonly UpdateController _updates;
     private readonly DispatcherTimer _clock = new() { Interval = TimeSpan.FromMilliseconds(150) };
     private readonly DispatcherTimer _statusTimer = new() { Interval = TimeSpan.FromSeconds(4) };
@@ -53,9 +56,13 @@ public partial class MainWindow : Window
         Icon = new WindowIcon(icon);
         Topmost = _settings.AlwaysOnTop;
         SyncSettings();
-        foreach (var toggle in new[] { SettingTopmost, SettingMonitor, SettingAutoShow, SettingAutoCopy, SettingCloseToTray, SettingClear })
+        foreach (var toggle in new[] { SettingTopmost, SettingMonitor, SettingAutoShow, SettingAutoCopy, SettingCloseToTray, SettingClear, SettingMiniAccount })
             toggle.IsCheckedChanged += SettingChanged;
-        _clock.Tick += (_, _) => UpdateCode();
+        _clock.Tick += (_, _) =>
+        {
+            if (_fromVault && _history?.IsUnlocked != true) ClearRestoredAccount();
+            UpdateCode();
+        };
         _statusTimer.Tick += (_, _) => { _statusTimer.Stop(); ResetStatus(); };
         KeyDown += OnKeyDown;
         Opened += OnOpened;
@@ -116,9 +123,11 @@ public partial class MainWindow : Window
             AppLog.Write("input.ignored", new { reason = "no-2fa-or-email-password", automatic, fingerprint });
             return false;
         }
+        _fromVault = false;
         _accounts = result.Accounts.Select(RandomPasswordGenerator.OnRecognition).ToArray();
+        UpdateMiniCredentials();
         bool historySaved = HistoryStorage.Capture(_history, _recent, _accounts, automatic);
-        _historyWindow?.OnCaptured();
+        _historyPanel?.OnCaptured();
         int index = selected is null ? 0 : result.Accounts.ToList().IndexOf(selected);
         _currentFingerprint = fingerprint;
         AppLog.Write("input.displayed", new { accounts = _accounts.Count, selectedIndex = index, generatedPasswords = _accounts.Count(account => account.GeneratedPassword is not null), fingerprint });
@@ -128,7 +137,7 @@ public partial class MainWindow : Window
         if (!automatic) InputText.Clear();
         SetStatus(_accounts.Count > 1 ? $"已识别 {_accounts.Count} 个账号" : "已识别");
         if (!historySaved) SetStatus("已识别，写入加密历史失败", true);
-        if (automatic && _settings.AutoShow && _historyWindow is null) RestoreWindow(false);
+        if (automatic && _settings.AutoShow && _historyPanel is null) RestoreWindow(false);
         if (automatic && _settings.AutoCopy) CopyCurrentCode();
         return true;
     }
@@ -252,6 +261,7 @@ public partial class MainWindow : Window
     public void RestoreWindow(bool activate = true)
     {
         if (_disposed) return;
+        _historyPanel?.CheckExpiration();
         AppLog.Write("window.restoring", new { activate, visible = IsVisible, state = WindowState.ToString(), compact = _settings.CompactMode });
         ShowActivated = activate;
         if (!IsVisible) Show();
@@ -263,6 +273,8 @@ public partial class MainWindow : Window
     public void ToggleCompact() { _settings.CompactMode = !_settings.CompactMode; ApplyCompact(_settings.CompactMode); SaveSettings(); }
     public void ApplyCompact(bool compact)
     {
+        if (_historyPanel is not null) CloseAccountPage();
+        _settings.CompactMode = compact;
         AppLog.Write("window.mode_changed", new { compact });
         SettingsPanel.IsVisible = false;
         StandardHeader.IsVisible = MainScroll.IsVisible = StandardFooter.IsVisible = !compact;
@@ -278,8 +290,48 @@ public partial class MainWindow : Window
             MinWidth = 400; MinHeight = 340; CanResize = true;
             Width = Math.Max(400, _expandedWidth); Height = Math.Min(Math.Max(650, _expandedHeight), MaxHeight);
         }
+        _miniOpen = false;
+        UpdateMiniCredentials();
         if (_started) KeepOnScreen();
     }
+    private ParsedAccount? FirstLogin => _accounts.FirstOrDefault(row =>
+        !string.IsNullOrWhiteSpace(row.Account) || !string.IsNullOrEmpty(row.Password));
+
+    private void UpdateMiniCredentials()
+    {
+        bool allowed = _settings.CompactMode && _settings.MiniAccountEnabled;
+        var first = allowed ? FirstLogin : null;
+        if (first is null) _miniOpen = false;
+        string account = _miniOpen ? first!.Account : "";
+        string password = _miniOpen ? first!.Password : "";
+        MiniExpand.IsVisible = allowed;
+        MiniCredentials.IsVisible = _miniOpen;
+        MiniExpand.Content = _miniOpen ? "⌃" : "⌄";
+        MiniExpand.IsEnabled = first is not null;
+        MiniAccountText.Text = _miniOpen && account.Length == 0 ? "—" : account;
+        MiniOriginalPasswordText.Text = _miniOpen && password.Length == 0 ? "—" : password;
+        MiniAccountButton.IsEnabled = account.Length > 0;
+        MiniOriginalPasswordButton.IsEnabled = password.Length > 0;
+        if (!_settings.CompactMode || !MiniPanel.IsVisible) return;
+        Height = _miniOpen ? 242 : 156;
+        if (_started) KeepOnScreen();
+    }
+
+    private void MiniExpand_Click(object? sender, RoutedEventArgs args)
+    {
+        if (!_settings.MiniAccountEnabled || !_settings.CompactMode) return;
+        _miniOpen = !_miniOpen;
+        UpdateMiniCredentials();
+    }
+
+    private async void MiniField_Click(object? sender, RoutedEventArgs args)
+    {
+        if (!_miniOpen || !_settings.MiniAccountEnabled || FirstLogin is not { } account) return;
+        bool password = ReferenceEquals(sender, MiniOriginalPasswordButton);
+        string value = password ? account.Password : account.Account;
+        if (value.Length > 0) await CopyValueAsync(value, password ? "密码" : "账号");
+    }
+
     private void KeepOnScreen()
     {
         var screen = Screens.ScreenFromWindow(this) ?? Screens.Primary;
@@ -300,6 +352,7 @@ public partial class MainWindow : Window
     private void SyncSettings()
     {
         _syncing = true;
+        SettingMiniAccount.IsChecked = _settings.MiniAccountEnabled;
         SettingTopmost.IsChecked = _settings.AlwaysOnTop; SettingMonitor.IsChecked = _settings.MonitorClipboard;
         SettingAutoShow.IsChecked = _settings.AutoShow; SettingAutoCopy.IsChecked = _settings.AutoCopy;
         SettingCloseToTray.IsChecked = _settings.CloseToTray; SettingClear.IsChecked = _settings.ClearClipboardAfter30Seconds;
@@ -308,6 +361,7 @@ public partial class MainWindow : Window
     private void SettingChanged(object? sender, RoutedEventArgs args)
     {
         if (_syncing) return;
+        _settings.MiniAccountEnabled = SettingMiniAccount.IsChecked == true;
         _settings.AlwaysOnTop = SettingTopmost.IsChecked == true; _settings.MonitorClipboard = SettingMonitor.IsChecked == true;
         _settings.AutoShow = SettingAutoShow.IsChecked == true; _settings.AutoCopy = SettingAutoCopy.IsChecked == true;
         _settings.CloseToTray = SettingCloseToTray.IsChecked == true; _settings.ClearClipboardAfter30Seconds = SettingClear.IsChecked == true;
@@ -324,11 +378,17 @@ public partial class MainWindow : Window
         if (_disposed) return;
         AppLog.Write("window.services_disposing");
         _disposed = true; _clock.Stop(); _statusTimer.Stop(); _clipboard?.Dispose(); _native?.Dispose();
+        _historyPanel?.DisposePanel();
         _recent.Clear();
         _current = null; _currentFingerprint = null; _accounts = Array.Empty<ParsedAccount>(); FieldsList.Children.Clear(); AccountList.Children.Clear(); InputText.Clear();
     }
     private void OnKeyDown(object? sender, KeyEventArgs args)
     {
+        if (_historyPanel is not null)
+        {
+            if (args.Key == Key.Escape) { CloseAccountPage(); args.Handled = true; }
+            return;
+        }
         var modifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
         if (args.Key == Key.Enter && args.KeyModifiers.HasFlag(modifier)) { ParseText(InputText.Text ?? ""); args.Handled = true; }
         if (args.Key == Key.Escape) SettingsPanel.IsVisible = false;
@@ -360,7 +420,7 @@ public partial class MainWindow : Window
     }
     private void RefreshAccountTabs()
     {
-        RecentTab.Content = _history?.IsConfigured == true ? "账号 · 解锁" : $"账号 · {_recent.Items.Length}";
+        RecentTab.Content = _history?.IsConfigured == true ? "账号 · 最近" : $"账号 · {_recent.Items.Length}";
         BatchTab.Content = $"本批 · {_accounts.Count}";
         BatchTab.IsVisible = _accounts.Count > 1;
         if (_accounts.Count < 2) { BatchPanel.IsVisible = false; }
@@ -369,7 +429,10 @@ public partial class MainWindow : Window
     private void RestoreRecord(ParsedAccount account)
     {
         SettingsPanel.IsVisible = false;
+        _returnToSettings = false;
+        _fromVault = _history?.IsConfigured == true;
         _accounts = new[] { account };
+        UpdateMiniCredentials();
         _currentFingerprint = AppLog.Fingerprint(account.SourceText);
         RefreshAccountTabs();
         SelectAccount(account);
@@ -380,15 +443,57 @@ public partial class MainWindow : Window
 
     private void Recent_Click(object? sender, RoutedEventArgs args) => OpenHistory(true);
     private void OpenHistory_Click(object? sender, RoutedEventArgs args) => OpenHistory(false);
-    private async void OpenHistory(bool recentOnly)
+    private void OpenHistory(bool recentOnly)
     {
-        if (_history is null || _historyWindow is not null) return;
-        var window = new HistoryWindow(_history, async value => _clipboard is not null &&
-            await _clipboard.CopyAsync(value, _settings.ClearClipboardAfter30Seconds), _recent, recentOnly, RestoreRecord)
-        { Topmost = Topmost };
-        _historyWindow = window;
-        try { await window.ShowDialog(this); }
-        finally { _historyWindow = null; RefreshAccountTabs(); }
+        if (_history is null || _historyPanel is not null || _settings.CompactMode) return;
+        _returnToSettings = !recentOnly && SettingsPanel.IsVisible;
+        _accountWidth = Width;
+        _accountHeight = Height;
+        _accountMinWidth = MinWidth;
+        _accountMinHeight = MinHeight;
+        _accountPosition = Position;
+        if (WindowState == WindowState.Normal)
+        {
+            MinWidth = 680; MinHeight = Math.Min(430, MaxHeight);
+            Width = Math.Max(820, _accountWidth);
+            Height = Math.Min(MaxHeight, Math.Max(560, _accountHeight));
+            Position = new PixelPoint(_accountPosition.X - (int)((Width - _accountWidth) * (Screens.ScreenFromWindow(this)?.Scaling ?? 1) / 2), _accountPosition.Y);
+            KeepOnScreen();
+        }
+        SettingsPanel.IsVisible = false;
+        _historyPanel = new HistoryPanel(_history, async value => _clipboard is not null &&
+            await _clipboard.CopyAsync(value, _settings.ClearClipboardAfter30Seconds),
+            _recent, recentOnly, RestoreRecord, CloseAccountPage, ClearRestoredAccount);
+        AccountHost.Content = _historyPanel;
+        AccountPage.IsVisible = true;
+        StandardHeader.IsVisible = MainScroll.IsVisible = StandardFooter.IsVisible = false;
+    }
+
+    private void AccountBack_Click(object? sender, RoutedEventArgs args) => CloseAccountPage();
+
+    private void CloseAccountPage()
+    {
+        if (_historyPanel is not { } page) return;
+        _historyPanel = null;
+        page.DisposePanel();
+        AccountHost.Content = null;
+        AccountPage.IsVisible = false;
+        StandardHeader.IsVisible = MainScroll.IsVisible = StandardFooter.IsVisible = true;
+        SettingsPanel.IsVisible = _returnToSettings;
+        MinWidth = _accountMinWidth; MinHeight = _accountMinHeight;
+        if (WindowState == WindowState.Normal)
+        {
+            Width = _accountWidth; Height = _accountHeight;
+            Position = _accountPosition;
+            KeepOnScreen();
+        }
+        RefreshAccountTabs();
+    }
+
+    private void ClearRestoredAccount()
+    {
+        if (_fromVault) ClearSession();
+        RefreshAccountTabs();
     }
     private async void CheckUpdate_Click(object? sender, RoutedEventArgs args) => await _updates.CheckAsync(manual: true);
     private async void DownloadUpdate_Click(object? sender, RoutedEventArgs args) => await _updates.DownloadAsync();
@@ -430,7 +535,9 @@ public partial class MainWindow : Window
     {
         AppLog.Write("session.cleared", new { accounts = _accounts.Count });
         _recent.Clear();
+        _fromVault = false;
         _accounts = Array.Empty<ParsedAccount>(); _current = null; _lastSecond = -1;
+        _miniOpen = false; UpdateMiniCredentials();
         _currentFingerprint = null;
         _standalonePassword = null; UpdateRandomPassword();
         FieldsList.Children.Clear(); AccountList.Children.Clear(); InputText.Clear(); RefreshAccountTabs();

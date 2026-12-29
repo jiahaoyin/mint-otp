@@ -8,8 +8,53 @@ internal static class HistoryVaultChecks
     private const string Updated = "Vault revised passphrase 2026";
     private const string Raw = "vault@example.com----DemoPassword!----JBSWY3DPEHPK3PXP----备注-东京";
 
+    private sealed class Clock : TimeProvider
+    {
+        public DateTimeOffset Now = DateTimeOffset.UtcNow;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    private sealed class Tickets : IUnlockTicketStore
+    {
+        public byte[]? Data;
+        public byte[]? Load() => Data?.ToArray();
+        public void Save(byte[] ticket) => Data = ticket.ToArray();
+        public void Clear() => Data = null;
+    }
+
     public static void Run(Action<string, Action> test)
     {
+        test("Reopening and restarting do not extend the fixed 24-hour unlock", () =>
+        {
+            string directory = NewDirectory();
+            var clock = new Clock();
+            var store = new Tickets();
+            var vault = new HistoryVault(directory, store, clock);
+            vault.Setup(Password);
+            vault.Capture(ClipboardParser.Parse(Raw).Accounts, "test");
+            try { vault.UnlockForDay(Updated).Dispose(); throw new InvalidOperationException(); }
+            catch (CryptographicException) { }
+            Require(store.Data is null);
+            vault.UnlockForDay(Password).Dispose();
+            clock.Now = clock.Now.AddHours(24).AddSeconds(-1);
+            using (var view = vault.Resume()) Require(view?.Read().Records.Single().Original == Raw);
+            var restarted = new HistoryVault(directory, store, clock);
+            using (var view = restarted.Resume()) Require(view?.Read().Records.Single().Original == Raw);
+            clock.Now = clock.Now.AddSeconds(1);
+            Require(restarted.Resume() is null && store.Data is null && !vault.IsUnlocked);
+            restarted.UnlockForDay(Password).Dispose();
+            restarted.ForgetUnlock();
+            Require(restarted.Resume() is null && new HistoryVault(directory, store, clock).Resume() is null);
+            restarted.UnlockForDay(Password).Dispose();
+            var stale = store.Load();
+            restarted.ChangePassword(Password, Updated);
+            Require(!restarted.IsUnlocked && store.Data is null);
+            store.Data = stale;
+            Require(new HistoryVault(directory, store, clock).Resume() is null);
+            using var valid = restarted.Unlock(Updated);
+            Require(valid.Read().Records.Single().Original == Raw);
+        });
+
         test("Recent accounts keep the newest 100 distinct rows, not the last batch", () =>
         {
             var recent = new RecentAccounts();

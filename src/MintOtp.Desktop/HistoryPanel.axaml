@@ -1,11 +1,10 @@
-<Window x:Class="MintOtp.Desktop.HistoryWindow"
+<UserControl x:Class="MintOtp.Desktop.HistoryPanel"
  xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
- Title="Mint · 加密历史" Width="820" Height="560" MinWidth="680" MinHeight="430"
- WindowStartupLocation="CenterOwner">
- <Grid Margin="24">
+ Background="#101417">
+ <Grid Margin="20,8,20,14">
   <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
   <ScrollViewer x:Name="Gate" VerticalScrollBarVisibility="Auto">
-   <Border Background="#191F23" BorderBrush="#303B41" BorderThickness="1" MaxWidth="440" Padding="28" CornerRadius="14" VerticalAlignment="Center">
+   <Border Background="#191F23" BorderBrush="#303B41" BorderThickness="1" MaxWidth="400" Padding="28" CornerRadius="14" VerticalAlignment="Center">
     <StackPanel KeyDown="Gate_KeyDown">
      <TextBlock Text="MINT / 本机加密历史" Foreground="#9DF4CF" FontSize="11" Margin="0,0,0,12"/>
      <TextBlock x:Name="GateTitle" FontSize="24" FontWeight="SemiBold" Margin="0,0,0,8"/>
@@ -39,14 +38,14 @@
   </ScrollViewer>
   <Grid x:Name="Browser" IsVisible="False">
    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-   <DockPanel LastChildFill="True" Margin="0,0,0,16">
-    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+   <DockPanel LastChildFill="True" Margin="0,0,0,12">
+    <WrapPanel Orientation="Horizontal" DockPanel.Dock="Right">
      <Button x:Name="SaveRecentButton" Content="启用加密保存" Click="SaveRecent_Click" Margin="4,0" Classes="primary" IsVisible="False" />
      <Button x:Name="Refresh" Content="刷新" Click="Refresh_Click" Margin="4,0"/>
      <Button x:Name="CaptureButton" Content="暂停记录" Click="Capture_Click" Margin="4,0"/>
      <Button x:Name="ChangeButton" Content="密码与找回" Click="Change_Click" Margin="4,0"/>
      <Button x:Name="LockButton" Content="锁定" Click="Lock_Click" Margin="4,0,0,0"/>
-    </StackPanel>
+    </WrapPanel>
     <TextBlock x:Name="BrowserTitle" Text="加密历史" FontWeight="SemiBold" FontSize="22" VerticalAlignment="Center"/>
    </DockPanel>
    <StackPanel Grid.Row="1" Margin="0,0,0,12">
@@ -87,4 +86,4 @@
   </Grid>
   <TextBlock x:Name="Status" Grid.Row="1" Foreground="#9DF4CF" Padding="0,12,0,0" TextWrapping="Wrap" MinHeight="28"/>
  </Grid>
-</Window>
+</UserControl>

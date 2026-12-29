@@ -9,5 +9,6 @@ public sealed class AppSettings
     public bool AutoCopy { get; set; }
     public bool ClearClipboardAfter30Seconds { get; set; }
     public bool CloseToTray { get; set; } = true;
+    public bool MiniAccountEnabled { get; set; }
     public bool CompactMode { get; set; }
 }

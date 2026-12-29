@@ -1,4 +1,4 @@
-<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="MintOtp.Desktop.MainWindow"
+<Window xmlns:local="using:MintOtp.Desktop" xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="MintOtp.Desktop.MainWindow"
  Title="Mint · 验证码助手" Width="420" Height="650" MinWidth="400" MinHeight="340" WindowStartupLocation="CenterScreen" SystemDecorations="None" ExtendClientAreaToDecorationsHint="True">
  <Border BorderBrush="#34433F" BorderThickness="1" CornerRadius="12" Background="#101417" ClipToBounds="True">
   <Grid RowDefinitions="52,*,28">
@@ -49,6 +49,7 @@
     <ToggleSwitch x:Name="SettingAutoShow" Content="识别后显示窗口" ToolTip.Tip="不抢占其他窗口焦点" />
     <ToggleSwitch x:Name="SettingAutoCopy" Content="识别后复制验证码" />
     <ToggleSwitch x:Name="SettingCloseToTray" Content="关闭到菜单栏" />
+    <ToggleSwitch x:Name="SettingMiniAccount" Content="迷你窗口可展开账号和密码" ToolTip.Tip="展开后显示第一条识别到的账号和原密码" />
     <ToggleSwitch x:Name="SettingClear" Content="30 秒后清理复制内容" ToolTip.Tip="仅清理本工具写入且未被替换的内容" />
     <TextBlock Text="本地历史与日志" Classes="accent" FontSize="11" Margin="0,12,0,0" />
     <Button x:Name="OpenHistoryButton" Content="加密历史" Click="OpenHistory_Click" HorizontalAlignment="Left" />
@@ -69,13 +70,29 @@
     <TextBlock Text="MINT / 1.5.1" Classes="muted" Margin="0,24,0,4" />
     <Button Content="退出应用" Click="Exit_Click" HorizontalAlignment="Left" Foreground="#F5C985" Margin="0,12" />
    </StackPanel></ScrollViewer></Border>
-   <Grid x:Name="MiniPanel" Grid.RowSpan="3" IsVisible="False" RowDefinitions="28,*,34,20" Margin="12,9,12,11">
+   <Border x:Name="AccountPage" Grid.RowSpan="3" Background="#101417" IsVisible="False">
+    <Grid>
+     <Grid.RowDefinitions><RowDefinition Height="52"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+     <Grid Margin="18,0,14,0" ColumnDefinitions="Auto,*,Auto" Background="Transparent" PointerPressed="Header_PointerPressed">
+
+      <Button x:Name="AccountBack" Content="‹  返回" Click="AccountBack_Click" VerticalAlignment="Center" Padding="10,5" />
+      <TextBlock Grid.Column="1" Text="MINT" Margin="12,0" FontWeight="Bold" VerticalAlignment="Center" />
+      <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+       <Button Content="−" Click="Minimize_Click" Classes="icon" />
+       <Button Content="×" Click="Close_Click" Classes="icon" />
+      </StackPanel>
+     </Grid>
+     <ContentControl x:Name="AccountHost" Grid.Row="1" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+    </Grid>
+   </Border>
+   <Grid x:Name="MiniPanel" Grid.RowSpan="3" IsVisible="False" RowDefinitions="28,*,34,20,Auto" Margin="12,9,12,11">
     <Grid ColumnDefinitions="*,Auto" Background="Transparent" PointerPressed="Header_PointerPressed">
      <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center" Margin="3,0,5,0">
       <Image Source="avares://Mint/Assets/Mint.png" Width="21" Height="21" RenderOptions.BitmapInterpolationMode="HighQuality" />
-      <TextBlock x:Name="MiniSecret" Text="等待 2FA 密钥" FontFamily="Menlo, Consolas, monospace" FontSize="12" Classes="accent" VerticalAlignment="Center" />
+      <TextBlock x:Name="MiniSecret" MaxWidth="132" TextTrimming="CharacterEllipsis" Text="等待 2FA 密钥" FontFamily="Menlo, Consolas, monospace" FontSize="12" Classes="accent" VerticalAlignment="Center" />
      </StackPanel>
-     <StackPanel Grid.Column="1" Orientation="Horizontal"><Button x:Name="MiniPin" Classes="icon" Width="25" Content="♧" Click="Pin_Click" ToolTip.Tip="置顶" /><Button Classes="icon" Width="25" Content="↗" Click="Compact_Click" ToolTip.Tip="展开完整面板" /><Button Classes="icon" Width="25" Content="×" Click="Close_Click" ToolTip.Tip="关闭窗口" /></StackPanel>
+     <StackPanel Grid.Column="1" Orientation="Horizontal"><Button x:Name="MiniExpand" Content="⌄" Width="25" IsVisible="False" Classes="icon" ToolTip.Tip="展开或收起账号和原密码" Click="MiniExpand_Click" AutomationProperties.Name="展开或收起账号密码"/>
+      <Button x:Name="MiniPin" Classes="icon" Width="25" Content="♧" Click="Pin_Click" ToolTip.Tip="置顶" /><Button Classes="icon" Width="25" Content="↗" Click="Compact_Click" ToolTip.Tip="展开完整面板" /><Button Classes="icon" Width="25" Content="×" Click="Close_Click" ToolTip.Tip="关闭窗口" /></StackPanel>
     </Grid>
     <Button Grid.Row="1" x:Name="MiniCodeButton" Classes="copyText" Padding="0" Click="CopyCode_Click" IsEnabled="False" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTip.Tip="复制验证码" AutomationProperties.Name="复制迷你验证码">
      <TextBlock x:Name="MiniCode" Text="— — —" FontFamily="Menlo, Consolas, monospace" FontSize="42" FontWeight="SemiBold" Foreground="#D8FFEB" />
@@ -88,6 +105,20 @@
      <TextBlock x:Name="MiniHint" Grid.Column="1" Text="" Classes="muted" FontSize="9" VerticalAlignment="Center" HorizontalAlignment="Center" />
      <TextBlock x:Name="MiniCountdown" Grid.Column="2" Text="-- s" Classes="accent" FontSize="11" VerticalAlignment="Center" HorizontalAlignment="Right" />
     </Grid>
+    <Border x:Name="MiniCredentials" Grid.Row="4" IsVisible="False" BorderBrush="#303B41" BorderThickness="0,1,0,0" Margin="3,8,3,0" Padding="0,5,0,0" Height="78">
+     <Grid>
+      <Grid.RowDefinitions><RowDefinition Height="34"/><RowDefinition Height="34"/></Grid.RowDefinitions>
+      <Grid.ColumnDefinitions><ColumnDefinition Width="44"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+      <TextBlock Grid.Row="0" Text="账号" Foreground="#A5B6BC" FontSize="11" VerticalAlignment="Center" Margin="4,0,0,0"/>
+      <Button Grid.Row="0" Grid.Column="1" x:Name="MiniAccountButton" Classes="copyText" Padding="4,3" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Click="MiniField_Click" AutomationProperties.Name="复制第一个账号的账号">
+       <TextBlock x:Name="MiniAccountText" FontSize="13" TextTrimming="CharacterEllipsis" Foreground="#E0ECE9" />
+      </Button>
+      <TextBlock Grid.Row="1" Text="密码" Foreground="#A5B6BC" FontSize="11" VerticalAlignment="Center" Margin="4,0,0,0"/>
+      <Button Grid.Row="1" Grid.Column="1" x:Name="MiniOriginalPasswordButton" Classes="copyText" Padding="4,3" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Click="MiniField_Click" AutomationProperties.Name="复制第一个账号的密码">
+       <TextBlock x:Name="MiniOriginalPasswordText" FontSize="13" TextTrimming="CharacterEllipsis" Foreground="#E0ECE9" />
+      </Button>
+     </Grid>
+    </Border>
    </Grid>
   </Grid>
  </Border>

@@ -27,9 +27,22 @@ public sealed record HistoryRecord(DateTimeOffset Time, string Account, ParsedFi
 
 public sealed record HistoryLoad(HistoryRecord[] Records, int UnreadableCount);
 
-/// <summary>Only the public key is needed to save records while the history window is locked.</summary>
-public sealed class HistoryVault(string directory)
+/// <summary>Protects a temporary unlock ticket in the current OS user account.</summary>
+public interface IUnlockTicketStore
 {
+    byte[]? Load();
+    void Save(byte[] ticket);
+    void Clear();
+}
+
+public sealed class HistoryVault(string directory, IUnlockTicketStore? ticketStore = null, TimeProvider? timeProvider = null)
+{
+    private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
+    private readonly object _access = new();
+    private byte[]? _ticket;
+    private bool _checkedStore;
+    private long _issuedAt;
+    private static readonly TimeSpan Lifetime = TimeSpan.FromHours(24);
     private const int Iterations = 600_000;
     private const int MaxRecordSize = 16 * 1024 * 1024;
     private const int Schema = 1;
@@ -129,6 +142,90 @@ public sealed class HistoryVault(string directory)
 
     public HistorySession Unlock(string password) => new(ReadPrivateKey(password), EntriesPath);
 
+    // The app owns a fixed-duration lease. Each view uses a separate disposable RSA session.
+    // A lease holds the wrapping key, never the user's text password or decoded accounts.
+    public HistorySession UnlockForDay(string password)
+    {
+        if (!IsValidPassword(password)) throw new CryptographicException("Invalid vault password.");
+        var header = ReadHeader();
+        byte[] key = Rfc2898DeriveBytes.Pbkdf2(password, header.Salt, Iterations, HashAlgorithmName.SHA256, 32);
+        try
+        {
+            var session = new HistorySession(OpenKey(header, header.PrivateKey, key), EntriesPath);
+            lock (_access)
+            {
+                ForgetUnlock();
+                _issuedAt = _time.GetTimestamp();
+                _ticket = new byte[72];
+                BitConverter.TryWriteBytes(_ticket.AsSpan(), _time.GetUtcNow().UtcTicks);
+                header.Salt.CopyTo(_ticket, 8);
+                key.CopyTo(_ticket, 40);
+                try { ticketStore?.Save(_ticket); }
+                catch (Exception error) when (TicketError(error)) { /* Continue with memory-only access. */ }
+            }
+            return session;
+        }
+        finally { CryptographicOperations.ZeroMemory(key); }
+    }
+
+    public bool IsUnlocked
+    {
+        get
+        {
+            lock (_access)
+            {
+                if (_ticket is not { Length: 72 } ticket) return false;
+                var now = _time.GetUtcNow().UtcTicks;
+                long start = BitConverter.ToInt64(ticket);
+                if (start > 0 && start <= now && now - start < Lifetime.Ticks &&
+                    _time.GetElapsedTime(_issuedAt) < Lifetime) return true;
+                ForgetUnlock();
+                return false;
+            }
+        }
+    }
+
+    public HistorySession? Resume()
+    {
+        lock (_access)
+        {
+            try
+            {
+                if (!_checkedStore)
+                {
+                    _checkedStore = true;
+                    _issuedAt = _time.GetTimestamp();
+                    _ticket = ticketStore?.Load();
+                }
+                if (_ticket is null) return null;
+                if (_ticket.Length != 72) { ForgetUnlock(); return null; }
+                if (!IsUnlocked) return null;
+                var header = ReadHeader();
+                if (header.Salt.AsSpan().SequenceEqual(_ticket.AsSpan(8, 32)))
+                    return new HistorySession(OpenKey(header, header.PrivateKey, _ticket.AsSpan(40)), EntriesPath);
+            }
+            catch (Exception error) when (TicketError(error) || error is InvalidDataException or JsonException) { }
+            ForgetUnlock();
+            return null;
+        }
+    }
+
+    public void ForgetUnlock()
+    {
+        lock (_access)
+        {
+            _checkedStore = true;
+            if (_ticket is not null) CryptographicOperations.ZeroMemory(_ticket);
+            _ticket = null;
+            if (!IsConfigured) return;
+            try { ticketStore?.Clear(); }
+            catch (Exception error) when (TicketError(error)) { }
+        }
+    }
+
+    private static bool TicketError(Exception ex) => ex is IOException or UnauthorizedAccessException or
+        CryptographicException or PlatformNotSupportedException or ArgumentException or System.ComponentModel.Win32Exception;
+
     private Header ReadHeader()
     {
         if (new FileInfo(HeaderPath).Length > 32 * 1024) throw new InvalidDataException("Invalid vault header.");
@@ -149,24 +246,26 @@ public sealed class HistoryVault(string directory)
     {
         if (salt is not { Length: 32 } || cipher is null) throw new InvalidDataException();
         byte[] wrappingKey = Rfc2898DeriveBytes.Pbkdf2(password, salt, Iterations, HashAlgorithmName.SHA256, 32);
+        try { return OpenKey(header, cipher, wrappingKey); }
+        finally { CryptographicOperations.ZeroMemory(wrappingKey); }
+    }
+
+    private static RSA OpenKey(Header header, Cipher cipher, ReadOnlySpan<byte> wrappingKey)
+    {
+        byte[] privateKey = Decrypt(cipher, wrappingKey, header.PublicKey);
         try
         {
-            byte[] privateKey = Decrypt(cipher, wrappingKey, header.PublicKey);
+            var rsa = RSA.Create();
             try
             {
-                var rsa = RSA.Create();
-                try
-                {
-                    rsa.ImportPkcs8PrivateKey(privateKey, out _);
-                    if (!rsa.ExportSubjectPublicKeyInfo().SequenceEqual(header.PublicKey))
-                        throw new CryptographicException("Vault keys do not match.");
-                    return rsa;
-                }
-                catch { rsa.Dispose(); throw; }
+                rsa.ImportPkcs8PrivateKey(privateKey, out _);
+                if (!rsa.ExportSubjectPublicKeyInfo().SequenceEqual(header.PublicKey))
+                    throw new CryptographicException("Vault keys do not match.");
+                return rsa;
             }
-            finally { CryptographicOperations.ZeroMemory(privateKey); }
+            catch { rsa.Dispose(); throw; }
         }
-        finally { CryptographicOperations.ZeroMemory(wrappingKey); }
+        finally { CryptographicOperations.ZeroMemory(privateKey); }
     }
 
     private void WriteHeader(RSA key, string password, bool overwrite, string? secret, Recovery? recovery = null)
@@ -186,6 +285,7 @@ public sealed class HistoryVault(string directory)
             }
             var header = new Header(Schema, salt, publicKey, Encrypt(privateKey, wrappingKey, publicKey), recovery);
             AtomicWrite(HeaderPath, JsonSerializer.SerializeToUtf8Bytes(header), overwrite);
+            if (overwrite) ForgetUnlock();
         }
         finally
         {
@@ -204,7 +304,7 @@ public sealed class HistoryVault(string directory)
         return new Cipher(nonce, tag, ciphertext);
     }
 
-    private static byte[] Decrypt(Cipher cipher, byte[] key, byte[] context)
+    private static byte[] Decrypt(Cipher cipher, ReadOnlySpan<byte> key, byte[] context)
     {
         if (cipher is not { Nonce.Length: 12, Tag.Length: 16, Data: not null })
             throw new InvalidDataException("Invalid encrypted data.");

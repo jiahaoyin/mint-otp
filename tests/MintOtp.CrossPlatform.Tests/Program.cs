@@ -68,6 +68,24 @@ Dispatcher.UIThread.Post(async () =>
         miniCodeButton.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         await Task.Delay(50);
         Check((await clipboard.TryGetTextAsync()) is { Length: 6 } copiedCode && copiedCode.All(char.IsAsciiDigit), "Mini code click copies six unspaced digits");
+        Check(!window.FindControl<Button>("MiniExpand")!.IsVisible, "Mini hides credentials by default");
+        settings.MiniAccountEnabled = true;
+        window.ParseText("first@example.com----DemoOne!----JBSWY3DPEHPK3PXP\nnext@example.com----DemoTwo!----JBSWY3DPEHPK3PXP");
+        string generated = window.FindControl<TextBlock>("MiniPasswordValue")!.Text!;
+        window.FindControl<Button>("MiniExpand")!.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        await Task.Delay(100);
+        Check(window.Height == 242 && window.FindControl<TextBlock>("MiniAccountText")!.Text == "first@example.com" &&
+            window.FindControl<TextBlock>("MiniOriginalPasswordText")!.Text == "DemoOne!" && window.FindControl<TextBlock>("MiniPasswordValue")!.Text == generated,
+            "Expanding adds the first original login below the unchanged random password");
+        window.FindControl<Button>("MiniOriginalPasswordButton")!.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        await Task.Delay(50);
+        Check(await clipboard.TryGetTextAsync() == "DemoOne!", "Original password button copies the first login only");
+        window.FindControl<Button>("MiniAccountButton")!.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        await Task.Delay(50);
+        Check(await clipboard.TryGetTextAsync() == "first@example.com", "Mini account button copies the first login");
+        await Capture(window, "mac-mini-expanded.png");
+        window.FindControl<Button>("MiniExpand")!.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        Check(window.Height == 156 && string.IsNullOrEmpty(window.FindControl<TextBlock>("MiniOriginalPasswordText")!.Text), "Collapse clears original password");
         Check(window.ParseText("otpauth://totp/demo?secret=JBSWY3DPEHPK3PXP&digits=8"), "URI imported");
         window.UpdateCode(DateTimeOffset.FromUnixTimeSeconds(1234567890));
         Check(window.DisplayedCode.Replace(" ", "").Length == 8, "Eight digit code");
@@ -109,11 +127,12 @@ Dispatcher.UIThread.Post(async () =>
         Check((string?)window.FindControl<Button>("RecentTab")!.Content == "账号 · 2", "Recent count deduplicates separate copies");
         window.FindControl<Button>("RecentTab")!.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         await Task.Delay(100);
-        var recentDialog = window.OwnedWindows.OfType<HistoryWindow>().Single();
+        Check(!window.OwnedWindows.Any(), "No new window for accounts");
+        var recentDialog = (HistoryPanel)window.FindControl<ContentControl>("AccountHost")!.Content!;
         var recentList = recentDialog.FindControl<ListBox>("Records")!;
         Check(recentList.Items.Count == 2 && ((HistoryRecord)recentList.Items[0]!).Account == "first@example.com", "Account tab promotes repeated copies");
         recentList.SelectedIndex = 1;
-        await Capture(recentDialog, "mac-recent-accounts.png");
+        await Capture(window, "mac-recent-accounts.png");
         recentDialog.FindControl<Button>("RestoreButton")!.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         await Task.Delay(100);
         Check(window.DisplayedFields.Any(f => f.Value == "DemoTwo!"), "Opening an account restores actual data");
@@ -121,12 +140,15 @@ Dispatcher.UIThread.Post(async () =>
         Check(recent.Items[0].Account == "first@example.com", "Opening a record does not change copy order");
         const string passphrase = "Demo vault test phrase";
         string copied = "";
-        var history = new HistoryWindow(vault, value => { copied = value; return Task.FromResult(true); }, recent, true);
-        history.Show();
+        var history = new HistoryPanel(vault, value => { copied = value; return Task.FromResult(true); }, recent, true);
+        window.FindControl<Button>("RecentTab")!.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        var host = window.FindControl<ContentControl>("AccountHost")!;
+        host.Content = history;
+        await Task.Delay(100);
         try
         {
             Click("SaveRecentButton");
-            await Capture(history, "mac-history-setup.png");
+            await Capture(window, "mac-history-setup.png");
             history.FindControl<TextBox>("PasswordInput")!.Text = passphrase;
             history.FindControl<TextBox>("NewPassword")!.Text = passphrase;
             Click("Submit");
@@ -156,7 +178,7 @@ Dispatcher.UIThread.Post(async () =>
             copy.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             Check(copied == "JBSWY3DPEHPK3PXP", "History copies the full 2FA secret");
             search.Text = "vault@example.com";
-            await Capture(history, "mac-history-search.png");
+            await Capture(window, "mac-history-search.png");
             Click("ChangeButton");
             history.FindControl<TextBox>("PasswordInput")!.Text = passphrase;
             history.FindControl<TextBox>("NewPassword")!.Text = history.FindControl<TextBox>("ConfirmPassword")!.Text = "492870";
@@ -179,8 +201,20 @@ Dispatcher.UIThread.Post(async () =>
                 "Reset keeps the selected account password and all records");
             Click("LockButton");
             Check(records.Items.Count == 0 && string.IsNullOrEmpty(search.Text), "Locked history removes decrypted controls");
+            history.FindControl<TextBox>("PasswordInput")!.Text = "837294";
+            Click("Submit");
+            await WaitForChange(() => history.FindControl<Grid>("Browser")!.IsVisible);
         }
-        finally { history.Close(); }
+        finally { window.FindControl<Button>("AccountBack")!.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent)); }
+        window.FindControl<Button>("RecentTab")!.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        var reopened = (HistoryPanel)host.Content!;
+        await WaitForChange(() => reopened.FindControl<Grid>("Browser")!.IsVisible);
+        Check(reopened.FindControl<ListBox>("Records")!.Items.Count == 3, "Account tab resumes without asking again");
+        reopened.FindControl<Button>("LockButton")!.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        window.FindControl<Button>("AccountBack")!.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        window.FindControl<Button>("RecentTab")!.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        Check(!vault.IsUnlocked && !((HistoryPanel)host.Content!).FindControl<Grid>("Browser")!.IsVisible, "Manual lock survives navigation");
+        window.FindControl<Button>("AccountBack")!.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         void Click(string name) => history.FindControl<Button>(name)!.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         Console.WriteLine($"Cross-platform verification: {checks} passed, 0 failed.");
         exitCode = 0;

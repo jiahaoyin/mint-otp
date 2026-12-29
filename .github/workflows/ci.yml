@@ -34,7 +34,7 @@ jobs:
       - name: Build cross-platform desktop
         run: dotnet build src/MintOtp.Desktop -c Release
       - name: Verify rendered cross-platform interface
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' || runner.os == 'macOS'
         run: dotnet run --project tests/MintOtp.CrossPlatform.Tests -c Release
       - name: Build Windows native desktop
         if: runner.os == 'Windows'

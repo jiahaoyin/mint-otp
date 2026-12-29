@@ -18,6 +18,7 @@
     <Compile Include="..\MintOtp\Services\AppSettings.cs" Link="Shared\AppSettings.cs" />
     <Compile Include="..\MintOtp\Services\SettingsStore.cs" Link="Shared\SettingsStore.cs" />
     <Compile Include="..\MintOtp\Services\AppLog.cs" Link="Shared\AppLog.cs" />
+    <Compile Include="..\MintOtp\Services\PlatformUnlockStore.cs" Link="Shared\PlatformUnlockStore.cs" />
     <Compile Include="..\MintOtp\Services\HistoryStorage.cs" Link="Shared\HistoryStorage.cs" />
     <Compile Include="..\MintOtp\Services\UpdateService.cs" Link="Shared\UpdateService.cs" />
     <PackageReference Include="Avalonia.Desktop" Version="11.3.23" />

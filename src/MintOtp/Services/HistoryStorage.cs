@@ -9,11 +9,15 @@ namespace MintOtp.Services;
 
 internal static class HistoryStorage
 {
-    internal static HistoryVault ForCurrentUser() => new(Path.Combine(
-        OperatingSystem.IsMacOS()
-            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Application Support")
-            : Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "MintOtp", "Vault"));
+    internal static HistoryVault ForCurrentUser()
+    {
+        string directory = Path.Combine(
+            OperatingSystem.IsMacOS()
+                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Application Support")
+                : Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "MintOtp", "Vault");
+        return new HistoryVault(directory, PlatformUnlockStore.Create(directory));
+    }
 
     internal static bool IsStorageError(Exception error) =>
         error is IOException or InvalidDataException or UnauthorizedAccessException or CryptographicException or JsonException or ArgumentException;

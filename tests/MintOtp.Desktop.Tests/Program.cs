@@ -42,7 +42,10 @@ internal static class Program
             try
             {
                 var settings = new AppSettings { MonitorClipboard = false, AutoShow = false, CloseToTray = true };
-                var vault = new HistoryVault(Path.Combine(Environment.CurrentDirectory, "artifacts", "vault-ui", Guid.NewGuid().ToString("N")));
+                string folder = Path.Combine(Environment.CurrentDirectory, "artifacts", "vault-ui", Guid.NewGuid().ToString("N"));
+                var store = (IUnlockTicketStore)typeof(MainWindow).Assembly.GetType("MintOtp.Services.PlatformUnlockStore")!
+                    .GetMethod("Create")!.Invoke(null, [folder])!;
+                var vault = new HistoryVault(folder, store);
                 window = new MainWindow(settings, vault);
                 app.MainWindow = window;
                 window.Show();
@@ -166,6 +169,18 @@ internal static class Program
                         codeBounds.Bottom <= passwordRowBounds.Top, "Mini copy targets align and do not overlap");
                     AssertInside(Find<TextBlock>(window, "MiniPasswordValue"), miniPanel);
                     Capture(window, "mini-six-digits.png");
+                    Check(!Find<Button>(window, "MiniExpand").IsVisible, "Mini hides credentials by default");
+                    settings.MiniAccountEnabled = true;
+                    Invoke(window, "ParseInput", "first@example.com----DemoOne!----JBSWY3DPEHPK3PXP\nnext@example.com----DemoTwo!----JBSWY3DPEHPK3PXP", false);
+                    string generated = Find<TextBlock>(window, "MiniPasswordValue").Text!;
+                    Find<Button>(window, "MiniExpand").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    await Settle();
+                    Check(window.Height == 242 && Find<TextBlock>(window, "MiniAccountText").Text == "first@example.com" &&
+                        Find<TextBlock>(window, "MiniOriginalPasswordText").Text == "DemoOne!" && Find<TextBlock>(window, "MiniPasswordValue").Text == generated,
+                        "Expanding adds the first original login below the unchanged random password");
+                    Capture(window, "mini-expanded.png");
+                    Find<Button>(window, "MiniExpand").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Check(window.Height == 156 && string.IsNullOrEmpty(Find<TextBlock>(window, "MiniOriginalPasswordText").Text), "Collapse clears original password");
                     window.Close();
                     await ActivateFromChild(channel);
                     await Settle();
@@ -214,7 +229,8 @@ internal static class Program
                 Check(diagnostics.Contains("app.started") && !diagnostics.Contains("app.startup_failed"), "Native window reaches startup completion");
                 Check(diagnostics.Contains("input.parse_completed") && diagnostics.Contains("window.restoring"), "Normal UI operations produce persistent diagnostic records");
                 Check(!diagnostics.Contains(Secret) && !diagnostics.Contains("demo@example.com") && !diagnostics.Contains(heldPassword), "Diagnostics omit account, 2FA and generated password values");
-                await VerifyHistory(window, vault);
+                await VerifyHistory(window, vault, folder, store);
+                Check(store.Load() is null, "Manual lock clears Windows protected storage");
                 Console.WriteLine($"Desktop verification: {_checks} passed, 0 failed.");
                 result = 0;
             }
@@ -236,9 +252,9 @@ internal static class Program
         if (!condition) throw new InvalidOperationException(message);
         _checks++;
     }
-    private static T Find<T>(Window window, string name) where T : FrameworkElement => (T)window.FindName(name);
+    private static T Find<T>(FrameworkElement window, string name) where T : FrameworkElement => (T)window.FindName(name);
 
-    private static async Task VerifyHistory(MainWindow owner, HistoryVault vault)
+    private static async Task VerifyHistory(MainWindow owner, HistoryVault vault, string folderForTest, IUnlockTicketStore storeForTest)
     {
         const string passphrase = "Demo vault test phrase";
         var copied = "";
@@ -250,29 +266,32 @@ internal static class Program
         Check((string)Find<Button>(owner, "RecentTab").Content == "账号 · 2", "Recent count deduplicates separate copies");
         var inspect = owner.Dispatcher.InvokeAsync(() =>
         {
-            var dialog = owner.OwnedWindows.OfType<HistoryWindow>().Single();
+            Check(owner.OwnedWindows.Count == 0, "No owned account windows");
+            var dialog = (HistoryPanel)Find<ContentControl>(owner, "AccountHost").Content;
             try
             {
                 var list = Find<ListBox>(dialog, "Records");
                 Check(list.Items.Count == 2 && ((HistoryRecord)list.Items[0]).Account == "first@example.com", "Account tab promotes repeated copies");
                 list.SelectedIndex = 1;
-                Capture(dialog, "recent-accounts.png");
+                Capture(owner, "recent-accounts.png");
                 Find<Button>(dialog, "RestoreButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             }
-            finally { if (dialog.IsVisible) dialog.Close(); }
+            finally { if (dialog.IsVisible) Invoke(owner, "CloseAccountPage"); }
         }, DispatcherPriority.ApplicationIdle);
         Find<Button>(owner, "RecentTab").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await inspect;
         Check(VisibleFields(owner).Any(f => f.Value == "DemoTwo!"), "Opening a recent account restores its fields");
         var recent = (RecentAccounts)typeof(MainWindow).GetField("_recent", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(owner)!;
         Check(recent.Items[0].Account == "first@example.com", "Viewing a record does not promote it");
-        var history = new HistoryWindow(vault, value => { copied = value; return Task.FromResult(true); }, recent, true) { Owner = owner };
-        history.Show();
+        var history = new HistoryPanel(vault, value => { copied = value; return Task.FromResult(true); }, recent, true);
+        var host = Find<ContentControl>(owner, "AccountHost");
+        Invoke(owner, "OpenHistory", true);
+        host.Content = history;
         try
         {
             await Settle();
             Click("SaveRecentButton");
-            Capture(history, "history-setup.png");
+            Capture(owner, "history-setup.png");
             Find<PasswordBox>(history, "PasswordInput").Password = passphrase;
             Find<PasswordBox>(history, "NewPassword").Password = passphrase;
             Click("Submit");
@@ -308,7 +327,7 @@ internal static class Program
             Check(copied == "DemoHistory!", "History copy returns original field value");
             search.Text = "vault@example.com";
             await Settle();
-            Capture(history, "history-search.png");
+            Capture(owner, "history-search.png");
             Click("ChangeButton");
             Find<PasswordBox>(history, "PasswordInput").Password = passphrase;
             Find<PasswordBox>(history, "NewPassword").Password = Find<PasswordBox>(history, "ConfirmPassword").Password = "492870";
@@ -327,12 +346,26 @@ internal static class Program
             Find<PasswordBox>(history, "NewPassword").Password = Find<PasswordBox>(history, "ConfirmPassword").Password = "837294";
             Click("Submit");
             await WaitForChange(() => Find<Grid>(history, "Browser").IsVisible);
+            using var resumed = new HistoryVault(folderForTest, storeForTest).Resume();
+            Check(resumed?.Read().Records.Length == 3, "Windows protected storage resumes in a fresh vault");
             Check(records.Items.Count == 3 && Find<TextBlock>(history, "RecordPassword").Text == selectedRecord.GeneratedPassword,
                 "Reset keeps the selected account password and all records");
             Click("LockButton");
             Check(records.Items.Count == 0 && search.Text.Length == 0, "Lock clears history controls");
+            Find<PasswordBox>(history, "PasswordInput").Password = "837294";
+            Click("Submit");
+            await WaitForChange(() => Find<Grid>(history, "Browser").IsVisible);
         }
-        finally { history.Close(); }
+        finally { Invoke(owner, "CloseAccountPage"); }
+        Find<Button>(owner, "RecentTab").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var reopened = (HistoryPanel)host.Content!;
+        await WaitForChange(() => Find<Grid>(reopened, "Browser").IsVisible);
+        Check(Find<ListBox>(reopened, "Records").Items.Count == 3, "Account tab resumes without asking again");
+        Find<Button>(reopened, "LockButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Find<Button>(owner, "AccountBack").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Find<Button>(owner, "RecentTab").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(!vault.IsUnlocked && !Find<Grid>(((HistoryPanel)host.Content!), "Browser").IsVisible, "Manual lock survives navigation");
+        Find<Button>(owner, "AccountBack").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         void Click(string name) => Find<Button>(history, name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     }
 
@@ -364,7 +397,7 @@ internal static class Program
         var position = element.TransformToAncestor(parent).Transform(new Point(0, 0));
         Check(position.X >= 0 && position.Y >= 0 && position.X + element.ActualWidth <= parent.ActualWidth + 1 && position.Y + element.ActualHeight <= parent.ActualHeight + 1, "Mini digits fit without clipping");
     }
-    private static void Capture(Window window, string name)
+    private static void Capture(FrameworkElement window, string name)
     {
         window.UpdateLayout();
         var bitmap = new RenderTargetBitmap((int)window.ActualWidth, (int)window.ActualHeight, 96, 96, PixelFormats.Pbgra32);
